@@ -1,0 +1,38 @@
+bins:
+  step_s: 1.0
+  window_bins: 10
+  carry_read_bins: 3
+  granule_sectors: 8
+  region_sectors: 2097152
+
+features:
+  hi_entropy_threshold: 7.0
+
+risk:
+  ema_alpha: 0.3
+  states:
+    normal: 0
+    suspicious: 30
+    high: 60
+    critical: 80
+  escalate_after_bins: 3
+  deescalate_after_bins: 5
+
+trajectory:
+  slope_window: 10
+  increasing_slope: 1.0
+  rapid_slope: 4.0
+
+critical_rule:
+  risk_min: 80
+  consecutive_bins: 3
+  stage_prob_min: 0.5
+
+response:
+  dry_run: true
+  quarantine_dir: "C:/RansomGuardX/quarantine"
+  allowlist_procs: ["explorer.exe", "System", "python.exe"]
+
+live:
+  watch_paths: ["C:/Users/<YOUR_USERNAME>/RG_Watch"]
+  honeypots_per_folder: 2
