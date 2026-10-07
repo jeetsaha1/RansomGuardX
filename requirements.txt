@@ -1,0 +1,13 @@
+pandas
+numpy
+pyarrow
+scikit-learn==1.6.1
+joblib
+pyyaml
+fastapi
+uvicorn[standard]
+streamlit
+plotly
+requests
+watchdog
+psutil

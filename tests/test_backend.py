@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from src.api.main import create_app
+from src.common.config import load_config
+from src.common.db import Database
+from src.common.models import ModelBundle
+from src.response.isolate import ResponseEngine, ResponseError
+from src.runtime.replay import ReplayEngine
+from src.runtime.risk_engine import RiskEngine
+from src.runtime.live_collector import LiveCollector, calculate_live_risk
+
+
+class BackendTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.cfg = load_config()
+        cls.models = ModelBundle()
+
+    def test_risk_engine_is_deterministic_for_same_input(self):
+        features = {name: 0.0 for name in self.models.features}
+        first = RiskEngine(self.cfg, self.models).update(features, 1.0, "x")
+        second = RiskEngine(self.cfg, self.models).update(features, 1.0, "x")
+        self.assertEqual(first["state"], second["state"])
+        self.assertEqual(first["risk"], second["risk"])
+
+    def test_replay_uses_test_split_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = Database(Path(directory) / "test.db")
+            replay = ReplayEngine(self.cfg, db, self.models)
+            traces = replay.traces()
+            self.assertEqual(len(traces), 73)
+            self.assertTrue(all(item["split"] == "test" for item in traces))
+
+    def test_replay_seek_restarts_from_requested_position(self):
+        with tempfile.TemporaryDirectory() as directory:
+            replay = ReplayEngine(
+                self.cfg, Database(Path(directory) / "seek.db"), self.models
+            )
+            trace_id = replay.traces()[0]["trace_id"]
+            replay.start(trace_id, speed=20)
+            time.sleep(0.05)
+            status = replay.seek(1)
+            self.assertEqual(status["position"], 1)
+            replay.stop()
+
+    def test_response_defaults_to_dry_run(self):
+        response = ResponseEngine(self.cfg)
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "file.txt"
+            source.write_text("real test content", encoding="utf-8")
+            manifest = response.quarantine_files([source], "test-1", manifest_root=Path(directory))
+            self.assertTrue(source.exists())
+            self.assertEqual(manifest["mode"], "DRY_RUN")
+
+    def test_response_rejects_quarantine_escape(self):
+        response = ResponseEngine(self.cfg)
+        with self.assertRaises(ResponseError):
+            response._validate_destination(Path("C:/outside/manifest.json"))
+
+    def test_api_contract(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app = create_app(db_path=Path(directory) / "api.db")
+            client = TestClient(app)
+            self.assertEqual(client.get("/state").status_code, 200)
+            self.assertEqual(client.get("/history").status_code, 200)
+            self.assertEqual(client.get("/traces").status_code, 200)
+            self.assertEqual(client.get("/incidents").status_code, 200)
+            self.assertIn("active_incidents", client.get("/state").json())
+
+    def test_response_api_closes_incident(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app = create_app(db_path=Path(directory) / "api.db")
+            incident_id = app.state.db.open_incident(
+                time.time(), "REPLAY", "trace", 85.0, "Critical", "Encryption"
+            )
+            client = TestClient(app)
+            response = client.post(
+                "/response/isolate", json={"incident_id": incident_id}
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["mode"], "SIMULATED")
+            response = client.post(
+                "/response/release", json={"incident_id": incident_id}
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(app.state.db.incident(incident_id)["status"], "CLOSED")
+
+    def test_live_risk_and_file_signal(self):
+        self.assertEqual(calculate_live_risk(0, 0, 0, 0, 0), 0.0)
+        self.assertGreaterEqual(calculate_live_risk(0, 0, 0, 0, 0, True), 85.0)
+        with tempfile.TemporaryDirectory() as directory:
+            collector = LiveCollector(
+                self.cfg, Database(Path(directory) / "live.db"),
+                RiskEngine(self.cfg, self.models),
+            )
+            high_entropy = Path(directory) / "sample.bin"
+            high_entropy.write_bytes(bytes(range(256)) * 256)
+            self.assertEqual(collector._looks_encrypted(high_entropy), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

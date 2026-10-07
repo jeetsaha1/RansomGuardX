@@ -34,5 +34,5 @@ response:
   allowlist_procs: ["explorer.exe", "System", "python.exe"]
 
 live:
-  watch_paths: ["C:/Users/<YOUR_USERNAME>/RG_Watch"]
+  watch_paths: ["data/live_watch"]
   honeypots_per_folder: 2

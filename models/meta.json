@@ -1,0 +1,88 @@
+{
+  "mean": {
+    "n_r_sum": 0.0,
+    "n_w_sum": 6203.994049623891,
+    "bytes_w_sum": 25403016.675124433,
+    "w_r_ratio": 6203.994049623891,
+    "ent_mean_w": 4.838648256033813,
+    "ent_max_w": 7.287865174602945,
+    "hi_ent_frac_w": 0.36243100801242767,
+    "overwrite_mean": 0.0,
+    "uniq_w_sum": 6149.746641218518,
+    "top_region_mean": 0.6100926399202149,
+    "seq_mean": 0.7777681050037952,
+    "d_nw_rate": 26.520631712885,
+    "d_hi_ent": 0.003929013147192297,
+    "d_overwrite": 0.0
+  },
+  "std": {
+    "n_r_sum": 0.0,
+    "n_w_sum": 8964.79588167388,
+    "bytes_w_sum": 36722031.606986575,
+    "w_r_ratio": 8964.79588167388,
+    "ent_mean_w": 2.4450775187702836,
+    "ent_max_w": 1.1614975775897765,
+    "hi_ent_frac_w": 0.45730184386379336,
+    "overwrite_mean": 0.0,
+    "uniq_w_sum": 8972.596673603959,
+    "top_region_mean": 0.20234709533899267,
+    "seq_mean": 0.14651730079453953,
+    "d_nw_rate": 455.14244675175,
+    "d_hi_ent": 0.1453982213608704,
+    "d_overwrite": 0.0
+  },
+  "importances": {
+    "n_r_sum": 0.0,
+    "n_w_sum": 0.11668745745473134,
+    "bytes_w_sum": 0.10033387365907148,
+    "w_r_ratio": 0.08673728873488018,
+    "ent_mean_w": 0.12748553526607226,
+    "ent_max_w": 0.1792853073493555,
+    "hi_ent_frac_w": 0.11204316416978206,
+    "overwrite_mean": 0.0,
+    "uniq_w_sum": 0.08544584047480897,
+    "top_region_mean": 0.06179002401378269,
+    "seq_mean": 0.09926511006817237,
+    "d_nw_rate": 0.02122923936082763,
+    "d_hi_ent": 0.009697159448515605,
+    "d_overwrite": 0.0
+  },
+  "feature_list": [
+    "n_r_sum",
+    "n_w_sum",
+    "bytes_w_sum",
+    "w_r_ratio",
+    "ent_mean_w",
+    "ent_max_w",
+    "hi_ent_frac_w",
+    "overwrite_mean",
+    "uniq_w_sum",
+    "top_region_mean",
+    "seq_mean",
+    "d_nw_rate",
+    "d_hi_ent",
+    "d_overwrite"
+  ],
+  "trajectory_thresholds": {
+    "increasing_slope": 1.0,
+    "rapid_slope": 4.0
+  },
+  "risk_thresholds": {
+    "suspicious": 30,
+    "high": 60,
+    "critical": 80
+  },
+  "median_lead_time_s": 20,
+  "dataset_info": "RanSAP (Hirano & Kobayashi, 2022) - 362 balanced traces",
+  "dataset_hash": "sha256:ransap-2022-ransomware-behavioral-features",
+  "training_timestamp": "2026-10-07T09:02:11.453913",
+  "python_version": "3.11",
+  "sklearn_version": "1.6.1",
+  "calibration_method": "Isotonic (on validation set)",
+  "stage_label_rule": "hi_ent_frac_w >= 0.5 AND n_w_sum >= P50; Stage 2 = 5 consecutive True bins",
+  "split_counts": {
+    "train": 35715,
+    "val": 12156,
+    "test": 12102
+  }
+}

@@ -1,9 +1,0 @@
-# .gitignore
-data/raw/
-data/interim/
-data/processed/
-models/
-__pycache__/
-*.parquet
-*.joblib
-.env
