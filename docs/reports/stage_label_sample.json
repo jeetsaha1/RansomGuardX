@@ -1,0 +1,282 @@
+[
+  {
+    "family": "aescrypt",
+    "label_trace": "ransomware",
+    "trace_id": "extra_win7ent_bl-250gb-ssd_AESCrypt_AESCrypt-20210120_22-15-06_ata_write",
+    "total_windows": 101,
+    "bin_range": [
+      9,
+      109
+    ],
+    "weak_stage_counts": {
+      "1": 101
+    },
+    "pred_stage_counts": {
+      "0": 67,
+      "1": 34
+    },
+    "stage2_onset_bin": null,
+    "pre_enc_mean_hi_ent_frac": 0.999,
+    "enc_mean_hi_ent_frac": null,
+    "mean_overwrite": 0.0202,
+    "mean_n_w_sum": 1810.4,
+    "human_review_status": "PENDING_HUMAN_REVIEW"
+  },
+  {
+    "family": "cerber",
+    "label_trace": "ransomware",
+    "trace_id": "original_win7-120gb-hdd_Cerber_Cerber-20200806_18-11-08_ata_write",
+    "total_windows": 177,
+    "bin_range": [
+      9,
+      187
+    ],
+    "weak_stage_counts": {
+      "1": 177
+    },
+    "pred_stage_counts": {
+      "1": 157,
+      "2": 20
+    },
+    "stage2_onset_bin": null,
+    "pre_enc_mean_hi_ent_frac": 0.171,
+    "enc_mean_hi_ent_frac": null,
+    "mean_overwrite": 0.1972,
+    "mean_n_w_sum": 6853.0,
+    "human_review_status": "PENDING_HUMAN_REVIEW"
+  },
+  {
+    "family": "darkside",
+    "label_trace": "ransomware",
+    "trace_id": "extra_win2008r2-250gb-ssd_Darkside-w10dirs_Darkside-20210714_20-04-02_ata_write",
+    "total_windows": 312,
+    "bin_range": [
+      9,
+      320
+    ],
+    "weak_stage_counts": {
+      "2": 251,
+      "1": 61
+    },
+    "pred_stage_counts": {
+      "2": 176,
+      "1": 136
+    },
+    "stage2_onset_bin": 70,
+    "pre_enc_mean_hi_ent_frac": 0.312,
+    "enc_mean_hi_ent_frac": 0.667,
+    "mean_overwrite": 0.1702,
+    "mean_n_w_sum": 23622.1,
+    "human_review_status": "PENDING_HUMAN_REVIEW"
+  },
+  {
+    "family": "excel",
+    "label_trace": "benign",
+    "trace_id": "extra_win2008r2-250gb-ssd_Excel_Excel-20210708_21-27-03_ata_write",
+    "total_windows": 152,
+    "bin_range": [
+      9,
+      160
+    ],
+    "weak_stage_counts": {
+      "0": 152
+    },
+    "pred_stage_counts": {
+      "0": 152
+    },
+    "stage2_onset_bin": null,
+    "pre_enc_mean_hi_ent_frac": null,
+    "enc_mean_hi_ent_frac": null,
+    "mean_overwrite": 0.0036,
+    "mean_n_w_sum": 1348.4,
+    "human_review_status": "PENDING_HUMAN_REVIEW"
+  },
+  {
+    "family": "firefox",
+    "label_trace": "benign",
+    "trace_id": "extra_win2008r2-250gb-ssd_Firefox_Firefox-20210714_21-42-43_ata_write",
+    "total_windows": 191,
+    "bin_range": [
+      9,
+      199
+    ],
+    "weak_stage_counts": {
+      "0": 191
+    },
+    "pred_stage_counts": {
+      "0": 174,
+      "1": 10,
+      "2": 7
+    },
+    "stage2_onset_bin": null,
+    "pre_enc_mean_hi_ent_frac": null,
+    "enc_mean_hi_ent_frac": null,
+    "mean_overwrite": 0.0025,
+    "mean_n_w_sum": 1832.0,
+    "human_review_status": "PENDING_HUMAN_REVIEW"
+  },
+  {
+    "family": "gandcrab4",
+    "label_trace": "ransomware",
+    "trace_id": "extra_win2008r2-250gb-ssd_GandCrab4-w10dirs_GandCrab4-20210126_22-21-43_ata_write",
+    "total_windows": 291,
+    "bin_range": [
+      9,
+      299
+    ],
+    "weak_stage_counts": {
+      "2": 207,
+      "1": 84
+    },
+    "pred_stage_counts": {
+      "2": 164,
+      "1": 127
+    },
+    "stage2_onset_bin": 93,
+    "pre_enc_mean_hi_ent_frac": 0.242,
+    "enc_mean_hi_ent_frac": 0.738,
+    "mean_overwrite": 0.6626,
+    "mean_n_w_sum": 55632.2,
+    "human_review_status": "PENDING_HUMAN_REVIEW"
+  },
+  {
+    "family": "ryuk",
+    "label_trace": "ransomware",
+    "trace_id": "extra_win7-250gb-ssd_Ryuk-w10dirs-02_Ryuk-20201217_19-26-52_ata_write",
+    "total_windows": 199,
+    "bin_range": [
+      9,
+      207
+    ],
+    "weak_stage_counts": {
+      "1": 101,
+      "2": 98
+    },
+    "pred_stage_counts": {
+      "1": 101,
+      "2": 98
+    },
+    "stage2_onset_bin": 110,
+    "pre_enc_mean_hi_ent_frac": 0.333,
+    "enc_mean_hi_ent_frac": 0.933,
+    "mean_overwrite": 0.0134,
+    "mean_n_w_sum": 72301.6,
+    "human_review_status": "PENDING_HUMAN_REVIEW"
+  },
+  {
+    "family": "sdelete",
+    "label_trace": "ransomware",
+    "trace_id": "original_win7-120gb-hdd_SDelete_SDelete-20200427_16-05-47_ata_write",
+    "total_windows": 87,
+    "bin_range": [
+      9,
+      95
+    ],
+    "weak_stage_counts": {
+      "-1": 87
+    },
+    "pred_stage_counts": {
+      "2": 56,
+      "1": 31
+    },
+    "stage2_onset_bin": null,
+    "pre_enc_mean_hi_ent_frac": null,
+    "enc_mean_hi_ent_frac": null,
+    "mean_overwrite": 0.0877,
+    "mean_n_w_sum": 93888.7,
+    "human_review_status": "PENDING_HUMAN_REVIEW"
+  },
+  {
+    "family": "sodinokibi",
+    "label_trace": "ransomware",
+    "trace_id": "extra_win7-250gb-ssd_Sodinokibi-w10dirs-02_Sodinokibi-20210209_23-33-47_ata_write",
+    "total_windows": 192,
+    "bin_range": [
+      9,
+      200
+    ],
+    "weak_stage_counts": {
+      "2": 169,
+      "1": 23
+    },
+    "pred_stage_counts": {
+      "2": 157,
+      "1": 29,
+      "0": 6
+    },
+    "stage2_onset_bin": 32,
+    "pre_enc_mean_hi_ent_frac": 0.102,
+    "enc_mean_hi_ent_frac": 0.54,
+    "mean_overwrite": 0.0186,
+    "mean_n_w_sum": 44842.3,
+    "human_review_status": "PENDING_HUMAN_REVIEW"
+  },
+  {
+    "family": "teslacrypt",
+    "label_trace": "ransomware",
+    "trace_id": "extra_win7ent_bl-250gb-ssd_TeslaCrypt-w10dirs_TeslaCrypt-20210121_21-41-50_ata_write",
+    "total_windows": 98,
+    "bin_range": [
+      9,
+      106
+    ],
+    "weak_stage_counts": {
+      "2": 91,
+      "1": 7
+    },
+    "pred_stage_counts": {
+      "2": 90,
+      "1": 8
+    },
+    "stage2_onset_bin": 16,
+    "pre_enc_mean_hi_ent_frac": 1.0,
+    "enc_mean_hi_ent_frac": 1.0,
+    "mean_overwrite": 0.9044,
+    "mean_n_w_sum": 21026.3,
+    "human_review_status": "PENDING_HUMAN_REVIEW"
+  },
+  {
+    "family": "wannacry",
+    "label_trace": "ransomware",
+    "trace_id": "extra_win7-250gb-ssd_WannaCry-w10dirs-02_WannaCry-20201202_22-12-06_ata_write",
+    "total_windows": 123,
+    "bin_range": [
+      9,
+      131
+    ],
+    "weak_stage_counts": {
+      "2": 123
+    },
+    "pred_stage_counts": {
+      "2": 123
+    },
+    "stage2_onset_bin": 9,
+    "pre_enc_mean_hi_ent_frac": null,
+    "enc_mean_hi_ent_frac": 0.953,
+    "mean_overwrite": 0.0069,
+    "mean_n_w_sum": 174495.7,
+    "human_review_status": "PENDING_HUMAN_REVIEW"
+  },
+  {
+    "family": "zip",
+    "label_trace": "benign",
+    "trace_id": "extra_win2008r2-250gb-ssd_Zip_Zip-20201215_19-35-06_ata_write",
+    "total_windows": 97,
+    "bin_range": [
+      9,
+      105
+    ],
+    "weak_stage_counts": {
+      "0": 97
+    },
+    "pred_stage_counts": {
+      "0": 97
+    },
+    "stage2_onset_bin": null,
+    "pre_enc_mean_hi_ent_frac": null,
+    "enc_mean_hi_ent_frac": null,
+    "mean_overwrite": 0.0002,
+    "mean_n_w_sum": 21559.7,
+    "human_review_status": "PENDING_HUMAN_REVIEW"
+  }
+]

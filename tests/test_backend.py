@@ -104,6 +104,63 @@ class BackendTests(unittest.TestCase):
             high_entropy.write_bytes(bytes(range(256)) * 256)
             self.assertEqual(collector._looks_encrypted(high_entropy), 1)
 
+    def test_missing_features_suppresses_stage_and_isolation(self):
+        engine = RiskEngine(self.cfg, self.models)
+        features = {name: 0.0 for name in self.models.features}
+        feature_status = {name: "Missing" for name in self.models.features}
+        result = {}
+        for idx in range(10):
+            result = engine.update(
+                features,
+                float(idx + 1),
+                "LIVE",
+                raw_risk=95.0,
+                features_available=False,
+                feature_status=feature_status,
+            )
+        self.assertEqual(result["stage"], "Unavailable")
+        self.assertEqual(result["stage_probs"], {})
+        self.assertFalse(result["recommend_isolation"])
+        self.assertEqual(result["explanation"], [])
+        self.assertEqual(result["evidence_families"]["independent_family_count"], 0)
+        self.assertFalse(result["evidence_families"]["stage_corroboration_allowed"])
+        self.assertTrue(all(v == "Missing" for v in result["feature_status"].values()))
+
+    def test_shap_explanation_and_evidence_family_grouping(self):
+        engine = RiskEngine(self.cfg, self.models, use_shap=True)
+        features = {
+            name: float(self.models.meta.get("mean", {}).get(name, 0.0))
+            for name in self.models.features
+        }
+        features["ent_max_w"] = 7.9
+        features["n_w_sum"] = 25000.0
+        result = engine.update(features, 1.0, "Disk region #1")
+        self.assertEqual(result["explanation_meta"]["method"], "shap.TreeExplainer")
+        self.assertEqual(len(result["explanation"]), 5)
+        for item in result["explanation"]:
+            self.assertIn(item["feature"], self.models.features)
+            self.assertIn(item["direction"], {"up", "down"})
+            self.assertAlmostEqual(item["feature_value"], features[item["feature"]])
+        ef = result["evidence_families"]
+        self.assertEqual(ef["independent_family_count"], 1)
+        self.assertEqual(
+            ef["sources"]["risk_rf"]["independent_group"],
+            ef["sources"]["stage_rf"]["independent_group"],
+        )
+        self.assertFalse(ef["stage_corroboration_allowed"])
+
+    def test_model_bundle_rejects_tampered_artifact(self):
+        import shutil
+        from src.common.models import ModelBundle
+
+        with tempfile.TemporaryDirectory() as directory:
+            tmp_models = Path(directory) / "models"
+            shutil.copytree(Path("models"), tmp_models)
+            tampered = tmp_models / "meta.json"
+            tampered.write_text(tampered.read_text(encoding="utf-8") + " ", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                ModelBundle(tmp_models)
+
 
 if __name__ == "__main__":
     unittest.main()

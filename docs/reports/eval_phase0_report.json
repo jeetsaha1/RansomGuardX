@@ -1,0 +1,343 @@
+{
+  "bin_width_s": 1.0,
+  "features_used": [
+    "n_r_sum",
+    "n_w_sum",
+    "bytes_w_sum",
+    "w_r_ratio",
+    "ent_mean_w",
+    "ent_max_w",
+    "hi_ent_frac_w",
+    "overwrite_mean",
+    "uniq_w_sum",
+    "top_region_mean",
+    "seq_mean",
+    "d_nw_rate",
+    "d_hi_ent",
+    "d_overwrite"
+  ],
+  "risk_rf_test": {
+    "unit": "per_bin",
+    "n_bins": 12102,
+    "roc_auc": 0.9918,
+    "pr_auc": 0.9932,
+    "precision": 0.9544,
+    "recall": 0.9654,
+    "f1": 0.9599,
+    "fpr": 0.0607,
+    "brier": 0.0324,
+    "tp": 6640,
+    "fp": 317,
+    "fn": 238,
+    "tn": 4907,
+    "prior_shift_ppv": {
+      "prevalence_0.01": 0.138415,
+      "prevalence_0.001": 0.015671,
+      "prevalence_0.0001": 0.001588
+    }
+  },
+  "baselines_test": {
+    "logistic_regression": {
+      "unit": "per_bin",
+      "n_bins": 12102,
+      "roc_auc": 0.8687,
+      "pr_auc": 0.9148,
+      "precision": 0.8702,
+      "recall": 0.7089,
+      "f1": 0.7813,
+      "fpr": 0.1392,
+      "brier": 0.147,
+      "tp": 4876,
+      "fp": 727,
+      "fn": 2002,
+      "tn": 4497
+    },
+    "decision_tree": {
+      "unit": "per_bin",
+      "n_bins": 12102,
+      "roc_auc": 0.9498,
+      "pr_auc": 0.9595,
+      "precision": 0.9626,
+      "recall": 0.8596,
+      "f1": 0.9081,
+      "fpr": 0.044,
+      "brier": 0.0763,
+      "tp": 5912,
+      "fp": 230,
+      "fn": 966,
+      "tn": 4994
+    }
+  },
+  "state_machine_test": {
+    "unit": "per_trace_and_endpoint_hour",
+    "bin_width_s": 1.0,
+    "ransomware_traces_total": 37,
+    "ransomware_traces_detected_high": 37,
+    "detection_rate_wilson_95ci": [
+      0.9059,
+      1.0
+    ],
+    "median_time_to_high_s": 2.0,
+    "p90_time_to_high_s": 3.0,
+    "benign_hours_evaluated": 1.4511,
+    "benign_false_high_critical_alerts": 13,
+    "benign_false_alerts_per_endpoint_hour": 8.9587,
+    "state_band_counts": {
+      "benign": {
+        "Normal": 4684,
+        "Suspicious": 390,
+        "High": 115,
+        "Critical": 35
+      },
+      "ransomware": {
+        "Normal": 174,
+        "High": 435,
+        "Critical": 6105,
+        "Suspicious": 164
+      }
+    }
+  },
+  "stage_test": {
+    "confusion_matrix_0_1_2": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        74,
+        2212,
+        305
+      ],
+      [
+        70,
+        635,
+        3582
+      ]
+    ]
+  },
+  "entropy_ablation_test": {
+    "unit": "per_bin",
+    "n_bins": 12102,
+    "roc_auc": 0.9712,
+    "pr_auc": 0.9769,
+    "precision": 0.9297,
+    "recall": 0.9099,
+    "f1": 0.9197,
+    "fpr": 0.0905,
+    "brier": 0.0644,
+    "tp": 6258,
+    "fp": 473,
+    "fn": 620,
+    "tn": 4751
+  },
+  "lofo": [
+    {
+      "held_out_family": "aescrypt",
+      "traces_detected": 6,
+      "traces_total": 8,
+      "trace_wilson_95ci": [
+        0.4093,
+        0.9285
+      ],
+      "median_time_to_high_s": 5.0,
+      "unit": "per_bin",
+      "n_bins": 6018,
+      "roc_auc": 0.9176,
+      "pr_auc": 0.8115,
+      "precision": 0.6861,
+      "recall": 0.7406,
+      "f1": 0.7123,
+      "fpr": 0.0515,
+      "brier": 0.0606,
+      "tp": 588,
+      "fp": 269,
+      "fn": 206,
+      "tn": 4955
+    },
+    {
+      "held_out_family": "cerber",
+      "traces_detected": 19,
+      "traces_total": 19,
+      "trace_wilson_95ci": [
+        0.8318,
+        1.0
+      ],
+      "median_time_to_high_s": 4.0,
+      "unit": "per_bin",
+      "n_bins": 8632,
+      "roc_auc": 0.9901,
+      "pr_auc": 0.9829,
+      "precision": 0.9238,
+      "recall": 0.946,
+      "f1": 0.9348,
+      "fpr": 0.0509,
+      "brier": 0.0354,
+      "tp": 3224,
+      "fp": 266,
+      "fn": 184,
+      "tn": 4958
+    },
+    {
+      "held_out_family": "darkside",
+      "traces_detected": 19,
+      "traces_total": 19,
+      "trace_wilson_95ci": [
+        0.8318,
+        1.0
+      ],
+      "median_time_to_high_s": 4.0,
+      "unit": "per_bin",
+      "n_bins": 11068,
+      "roc_auc": 0.9902,
+      "pr_auc": 0.9908,
+      "precision": 0.9613,
+      "recall": 0.9398,
+      "f1": 0.9504,
+      "fpr": 0.0423,
+      "brier": 0.0348,
+      "tp": 5492,
+      "fp": 221,
+      "fn": 352,
+      "tn": 5003
+    },
+    {
+      "held_out_family": "gandcrab4",
+      "traces_detected": 19,
+      "traces_total": 19,
+      "trace_wilson_95ci": [
+        0.8318,
+        1.0
+      ],
+      "median_time_to_high_s": 4.0,
+      "unit": "per_bin",
+      "n_bins": 10799,
+      "roc_auc": 0.9895,
+      "pr_auc": 0.9884,
+      "precision": 0.9409,
+      "recall": 0.9507,
+      "f1": 0.9458,
+      "fpr": 0.0637,
+      "brier": 0.0388,
+      "tp": 5300,
+      "fp": 333,
+      "fn": 275,
+      "tn": 4891
+    },
+    {
+      "held_out_family": "ryuk",
+      "traces_detected": 23,
+      "traces_total": 23,
+      "trace_wilson_95ci": [
+        0.8569,
+        1.0
+      ],
+      "median_time_to_high_s": 6.0,
+      "unit": "per_bin",
+      "n_bins": 9593,
+      "roc_auc": 0.9928,
+      "pr_auc": 0.9908,
+      "precision": 0.9255,
+      "recall": 0.9702,
+      "f1": 0.9474,
+      "fpr": 0.0653,
+      "brier": 0.0319,
+      "tp": 4239,
+      "fp": 341,
+      "fn": 130,
+      "tn": 4883
+    },
+    {
+      "held_out_family": "sdelete",
+      "traces_detected": 8,
+      "traces_total": 8,
+      "trace_wilson_95ci": [
+        0.6756,
+        1.0
+      ],
+      "median_time_to_high_s": 4.0,
+      "unit": "per_bin",
+      "n_bins": 5903,
+      "roc_auc": 0.9995,
+      "pr_auc": 0.9924,
+      "precision": 0.6637,
+      "recall": 1.0,
+      "f1": 0.7979,
+      "fpr": 0.0658,
+      "brier": 0.0348,
+      "tp": 679,
+      "fp": 344,
+      "fn": 0,
+      "tn": 4880
+    },
+    {
+      "held_out_family": "sodinokibi",
+      "traces_detected": 43,
+      "traces_total": 43,
+      "trace_wilson_95ci": [
+        0.918,
+        1.0
+      ],
+      "median_time_to_high_s": 6.0,
+      "unit": "per_bin",
+      "n_bins": 13657,
+      "roc_auc": 0.9808,
+      "pr_auc": 0.9861,
+      "precision": 0.9726,
+      "recall": 0.8884,
+      "f1": 0.9286,
+      "fpr": 0.0404,
+      "brier": 0.0613,
+      "tp": 7492,
+      "fp": 211,
+      "fn": 941,
+      "tn": 5013
+    },
+    {
+      "held_out_family": "teslacrypt",
+      "traces_detected": 20,
+      "traces_total": 20,
+      "trace_wilson_95ci": [
+        0.8389,
+        1.0
+      ],
+      "median_time_to_high_s": 4.0,
+      "unit": "per_bin",
+      "n_bins": 7244,
+      "roc_auc": 0.9913,
+      "pr_auc": 0.9785,
+      "precision": 0.8801,
+      "recall": 0.9629,
+      "f1": 0.9196,
+      "fpr": 0.0507,
+      "brier": 0.0335,
+      "tp": 1945,
+      "fp": 265,
+      "fn": 75,
+      "tn": 4959
+    },
+    {
+      "held_out_family": "wannacry",
+      "traces_detected": 22,
+      "traces_total": 22,
+      "trace_wilson_95ci": [
+        0.8513,
+        1.0
+      ],
+      "median_time_to_high_s": 4.0,
+      "unit": "per_bin",
+      "n_bins": 7354,
+      "roc_auc": 0.9994,
+      "pr_auc": 0.9972,
+      "precision": 0.8634,
+      "recall": 1.0,
+      "f1": 0.9267,
+      "fpr": 0.0645,
+      "brier": 0.0272,
+      "tp": 2130,
+      "fp": 337,
+      "fn": 0,
+      "tn": 4887
+    }
+  ]
+}

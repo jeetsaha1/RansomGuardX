@@ -1,0 +1,46 @@
+{
+  "ransap_test": {
+    "isolation_forest_p95_val": {
+      "unit": "per_bin",
+      "n_bins": 12207,
+      "roc_auc": 0.8845,
+      "pr_auc": 0.9247,
+      "precision": 0.9544,
+      "recall": 0.6501,
+      "f1": 0.7734,
+      "fpr": 0.0411
+    },
+    "temporal_lag2_hgb": {
+      "unit": "per_bin",
+      "n_bins": 12207,
+      "roc_auc": 0.9933,
+      "pr_auc": 0.9949,
+      "precision": 0.9756,
+      "recall": 0.9667,
+      "f1": 0.9711,
+      "fpr": 0.032
+    }
+  },
+  "ransmap_original": {
+    "isolation_forest_p95_val": {
+      "unit": "per_bin",
+      "n_bins": 23333,
+      "roc_auc": 0.8432,
+      "pr_auc": 0.929,
+      "precision": 0.9463,
+      "recall": 0.6124,
+      "f1": 0.7436,
+      "fpr": 0.0746
+    },
+    "temporal_lag2_hgb": {
+      "unit": "per_bin",
+      "n_bins": 23333,
+      "roc_auc": 0.9462,
+      "pr_auc": 0.9778,
+      "precision": 0.8494,
+      "recall": 0.9376,
+      "f1": 0.8914,
+      "fpr": 0.3566
+    }
+  }
+}
