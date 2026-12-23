@@ -213,7 +213,15 @@ class LiveCollector:
                                        encrypted, events.get("new_extensions", 0), write_mb,
                                        events.get("honeypot", 0) > 0)
             features = {name: 0.0 for name in self.engine.models.features}
-            result = self.engine.update(features, time.time(), "LIVE", raw_risk=risk)
+            feature_status = {name: "Missing" for name in self.engine.models.features}
+            result = self.engine.update(
+                features,
+                time.time(),
+                "LIVE",
+                raw_risk=risk,
+                features_available=False,
+                feature_status=feature_status,
+            )
             result.update({"source": "LIVE", "top_processes": self._process_write_rates()})
             self.last_process_rates = result["top_processes"]
             self.db.add_window(result)

@@ -1,0 +1,33 @@
+# RansomGuardX Threshold Document (`RGX-V1`)
+
+**Owner (Draft):** Member 1 (Detection, ML & Evaluation Lead)  
+**Custody & Gate Enforcement:** Member 4 (Platform, Security & Integration Lead)  
+**Required Sign-Off:** All 4 Members (before Phase 2 starts — Blueprint Section 15.1)  
+**Status:** **Phase 0 Draft** (Replay/offline baselines populated from `docs/reports/eval_rebuilt_report.json`; live-endpoint rows pending Phase 0 Task 10 & Phase 1 baselines)
+
+---
+
+## 1. Governance Rules (`RGX-V1`)
+
+1. Numeric thresholds are derived from measured Phase 0 and Phase 1 baselines on documented hardware and workloads — never guessed in advance.
+2. Every Phase 2–6 gate is evaluated against this document as **Met**, **Not met**, or **Waived** (with written justification and residual-risk statement).
+3. Any change to thresholds after Phase 2 sign-off must be versioned and reviewed by all four members.
+
+---
+
+## 2. Threshold Table
+
+| # | Metric | Unit | Phase 0 Measured Baseline | Target Pass Threshold (Sign-off before Phase 2) | Measurement Method & Test Set | Status |
+|---:|---|---|---|---|---|---|
+| 1 | Benign false alerts per endpoint-hour (**Live host**) | `alerts / endpoint-hour` | *Pending Task 10 (2 h live baseline)* | `<= TBD` *(lock after Phase 1 benign workloads)* | `scripts/record_baseline.py` + live collector on diverse benign workloads (copy, zip, git, browser, office) | Pending Task 10 |
+| 2 | Benign false alerts per endpoint-hour (**Replay**) | `alerts / endpoint-hour` | `10.29 / hr` (`15` in `1.46 h`, `eval_rebuilt_report.json`) | `<= TBD` *(after prior-shift recalibration)* | `evaluate.py` `state_machine_test` on 36 held-out benign RanSAP traces (`1.0 s` bin) | Baseline Recorded |
+| 3 | Held-out ransomware recall (`per_trace`) | `traces detected / total` | `37 / 37` (`95% CI [0.9059, 1.0]`) | `>= TBD` *(with Wilson lower bound stated)* | `evaluate.py` `state_machine_test` on 37 held-out RanSAP test traces | Baseline Recorded |
+| 4 | Unseen-family recall (`per_trace`, LOFO & RanSMAP) | `traces detected / total` | RanSAP LOFO: `8/9` `100%`, `aescrypt 6/8`; RanSMAP `original`: `80/80` (`LockBit/REvil/Conti` `10/10`), `conti_variants` `70/70`, `mix` `100/100` (zero-shot benign FPR `36.71%` / `68.44/hr`) | `>= TBD` *(with benign FPR gate after domain recalibration)* | `evaluate.py` `lofo` + `eval_ransmap_report.json` | Baseline Recorded |
+| 5 | Detection latency to `High` (`1.0 s` bin) | `seconds` (median / p90) | `3.0 s / 3.0 s` post-warmup (`eval_rebuilt_report.json`) | `<= TBD s` median / `<= TBD s` p90 | `evaluate.py` `state_machine_test` (`bin_width_s = 1.0`) | Baseline Recorded |
+| 6 | Containment time budget (`T_contain`) & Approval time budget (`T_approve`) | `seconds` | *Pending Phase 1–3 sandbox timing* | `T_contain <= TBD s`, `T_approve <= TBD s` | Sandbox containment timing drills (Section 9.1.1) | Pending Phase 3 |
+| 7 | Process attribution accuracy per class (`DIRECT_OS`, `TEMPORAL`, `REMOTE_SHARE`, `INJECTION_SUSPECTED`, `UNKNOWN`) | `% correct` & coverage `%` | *Pending Phase 1 OS telemetry adapter* | `>= TBD%` for `DIRECT_OS` | Controlled file-op attribution test suite (Member 2) | Pending Phase 1 |
+| 8 | Event-loss rate & `P0` event preservation | `% lost` & `P0 drops` | *Pending Phase 1 priority queues* | `0` silent `P0` drops; visible blind state on overflow | Queue-saturation & disk-full overload tests (Member 2) | Pending Phase 1 |
+| 9 | Agent CPU / RAM / Disk I/O resource budget | `% CPU`, `MB RAM`, `MB/s I/O` | *Pending Phase 1 live collector metrics* | `<= TBD% CPU`, `<= TBD MB RAM` | 2-hour benign + burst load benchmark (Member 2) | Pending Phase 1 |
+| 10 | Recovery `RPO` / `RTO` & restore-drill hash-verification rate | `minutes`, `% verified` | *Pending Phase 3 recovery workflow* | `100%` hash verification on restored items; `RPO/RTO <= TBD` | Scheduled sandbox restore drills (Member 3) | Pending Phase 3 |
+| 11 | Time to detect agent tampering | `seconds` | *Pending Phase 4 self-protection* | `<= TBD s` (heartbeat / integrity alert) | Tamper tests: kill agent, alter audit, replay policy, swap model (Members 2 & 4) | Pending Phase 4 |
+| 12 | Local explanation latency (`SHAP TreeExplainer`) | `ms / window` | `84.72 ms / window` (`shap_benchmark.json`) | `< 500 ms / window` (within `1.0 s` bin) | 100-window benchmark on target CPU | Baseline Recorded |

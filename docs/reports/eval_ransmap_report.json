@@ -1,0 +1,345 @@
+{
+  "subsets": {
+    "original": {
+      "per_bin": {
+        "unit": "per_bin",
+        "n_bins": 23333,
+        "roc_auc": 0.9343,
+        "pr_auc": 0.9637,
+        "precision": 0.847,
+        "recall": 0.947,
+        "f1": 0.8942,
+        "fpr": 0.3671,
+        "brier": 0.1129,
+        "tp": 15073,
+        "fp": 2723,
+        "fn": 843,
+        "tn": 4694
+      },
+      "trace_level": {
+        "rw_detected": 80,
+        "rw_total": 80,
+        "wilson_95ci": [
+          0.9542,
+          1.0
+        ],
+        "median_time_to_high_s": 9.0,
+        "p90_time_to_high_s": 21.0,
+        "benign_hours": 2.0603,
+        "benign_false_alerts": 141,
+        "benign_false_alerts_per_hr": 68.4374
+      }
+    },
+    "mix_interleaved": {
+      "per_bin": {
+        "unit": "per_bin",
+        "n_bins": 18085,
+        "recall_at_0_5": 0.8887
+      },
+      "trace_level": {
+        "rw_detected": 100,
+        "rw_total": 100,
+        "wilson_95ci": [
+          0.963,
+          1.0
+        ],
+        "median_time_to_high_s": 4.0,
+        "p90_time_to_high_s": 37.2,
+        "benign_hours": 0.0,
+        "benign_false_alerts": 0,
+        "benign_false_alerts_per_hr": 0.0
+      }
+    },
+    "conti_variants": {
+      "per_bin": {
+        "unit": "per_bin",
+        "n_bins": 13034,
+        "recall_at_0_5": 0.9685
+      },
+      "trace_level": {
+        "rw_detected": 70,
+        "rw_total": 70,
+        "wilson_95ci": [
+          0.948,
+          1.0
+        ],
+        "median_time_to_high_s": 5.0,
+        "p90_time_to_high_s": 10.1,
+        "benign_hours": 0.0,
+        "benign_false_alerts": 0,
+        "benign_false_alerts_per_hr": 0.0
+      }
+    }
+  },
+  "original_per_family": {
+    "aescrypt": {
+      "label": "ransomware",
+      "bin_pos_rate_at_0_5": 0.9759,
+      "trace_level": {
+        "rw_detected": 10,
+        "rw_total": 10,
+        "wilson_95ci": [
+          0.7225,
+          1.0
+        ],
+        "median_time_to_high_s": 6.0,
+        "p90_time_to_high_s": 11.6,
+        "benign_hours": 0.0,
+        "benign_false_alerts": 0,
+        "benign_false_alerts_per_hr": 0.0
+      }
+    },
+    "conti": {
+      "label": "ransomware",
+      "bin_pos_rate_at_0_5": 0.9712,
+      "trace_level": {
+        "rw_detected": 10,
+        "rw_total": 10,
+        "wilson_95ci": [
+          0.7225,
+          1.0
+        ],
+        "median_time_to_high_s": 9.5,
+        "p90_time_to_high_s": 15.2,
+        "benign_hours": 0.0,
+        "benign_false_alerts": 0,
+        "benign_false_alerts_per_hr": 0.0
+      }
+    },
+    "darkside": {
+      "label": "ransomware",
+      "bin_pos_rate_at_0_5": 0.9726,
+      "trace_level": {
+        "rw_detected": 10,
+        "rw_total": 10,
+        "wilson_95ci": [
+          0.7225,
+          1.0
+        ],
+        "median_time_to_high_s": 12.0,
+        "p90_time_to_high_s": 14.5,
+        "benign_hours": 0.0,
+        "benign_false_alerts": 0,
+        "benign_false_alerts_per_hr": 0.0
+      }
+    },
+    "firefox": {
+      "label": "benign",
+      "bin_pos_rate_at_0_5": 0.1706,
+      "trace_level": {
+        "rw_detected": 0,
+        "rw_total": 0,
+        "wilson_95ci": [
+          0.0,
+          0.0
+        ],
+        "median_time_to_high_s": null,
+        "p90_time_to_high_s": null,
+        "benign_hours": 0.5275,
+        "benign_false_alerts": 26,
+        "benign_false_alerts_per_hr": 49.2891
+      }
+    },
+    "idle": {
+      "label": "benign",
+      "bin_pos_rate_at_0_5": 0.6012,
+      "trace_level": {
+        "rw_detected": 0,
+        "rw_total": 0,
+        "wilson_95ci": [
+          0.0,
+          0.0
+        ],
+        "median_time_to_high_s": null,
+        "p90_time_to_high_s": null,
+        "benign_hours": 0.4925,
+        "benign_false_alerts": 46,
+        "benign_false_alerts_per_hr": 93.401
+      }
+    },
+    "lockbit": {
+      "label": "ransomware",
+      "bin_pos_rate_at_0_5": 0.9564,
+      "trace_level": {
+        "rw_detected": 10,
+        "rw_total": 10,
+        "wilson_95ci": [
+          0.7225,
+          1.0
+        ],
+        "median_time_to_high_s": 13.5,
+        "p90_time_to_high_s": 21.7,
+        "benign_hours": 0.0,
+        "benign_false_alerts": 0,
+        "benign_false_alerts_per_hr": 0.0
+      }
+    },
+    "office": {
+      "label": "benign",
+      "bin_pos_rate_at_0_5": 0.4044,
+      "trace_level": {
+        "rw_detected": 0,
+        "rw_total": 0,
+        "wilson_95ci": [
+          0.0,
+          0.0
+        ],
+        "median_time_to_high_s": null,
+        "p90_time_to_high_s": null,
+        "benign_hours": 0.5056,
+        "benign_false_alerts": 38,
+        "benign_false_alerts_per_hr": 75.1648
+      }
+    },
+    "revil": {
+      "label": "ransomware",
+      "bin_pos_rate_at_0_5": 0.8588,
+      "trace_level": {
+        "rw_detected": 10,
+        "rw_total": 10,
+        "wilson_95ci": [
+          0.7225,
+          1.0
+        ],
+        "median_time_to_high_s": 18.5,
+        "p90_time_to_high_s": 31.0,
+        "benign_hours": 0.0,
+        "benign_false_alerts": 0,
+        "benign_false_alerts_per_hr": 0.0
+      }
+    },
+    "ryuk": {
+      "label": "ransomware",
+      "bin_pos_rate_at_0_5": 0.8762,
+      "trace_level": {
+        "rw_detected": 10,
+        "rw_total": 10,
+        "wilson_95ci": [
+          0.7225,
+          1.0
+        ],
+        "median_time_to_high_s": 10.0,
+        "p90_time_to_high_s": 29.2,
+        "benign_hours": 0.0,
+        "benign_false_alerts": 0,
+        "benign_false_alerts_per_hr": 0.0
+      }
+    },
+    "sdelete": {
+      "label": "ransomware",
+      "bin_pos_rate_at_0_5": 0.9923,
+      "trace_level": {
+        "rw_detected": 10,
+        "rw_total": 10,
+        "wilson_95ci": [
+          0.7225,
+          1.0
+        ],
+        "median_time_to_high_s": 4.0,
+        "p90_time_to_high_s": 5.7,
+        "benign_hours": 0.0,
+        "benign_false_alerts": 0,
+        "benign_false_alerts_per_hr": 0.0
+      }
+    },
+    "wannacry": {
+      "label": "ransomware",
+      "bin_pos_rate_at_0_5": 0.9898,
+      "trace_level": {
+        "rw_detected": 10,
+        "rw_total": 10,
+        "wilson_95ci": [
+          0.7225,
+          1.0
+        ],
+        "median_time_to_high_s": 7.0,
+        "p90_time_to_high_s": 9.1,
+        "benign_hours": 0.0,
+        "benign_false_alerts": 0,
+        "benign_false_alerts_per_hr": 0.0
+      }
+    },
+    "zip": {
+      "label": "benign",
+      "bin_pos_rate_at_0_5": 0.3101,
+      "trace_level": {
+        "rw_detected": 0,
+        "rw_total": 0,
+        "wilson_95ci": [
+          0.0,
+          0.0
+        ],
+        "median_time_to_high_s": null,
+        "p90_time_to_high_s": null,
+        "benign_hours": 0.5347,
+        "benign_false_alerts": 31,
+        "benign_false_alerts_per_hr": 57.974
+      }
+    }
+  },
+  "evasion_stress_rgx_e3": {
+    "throttled_25pct": {
+      "bin_recall_at_0_5": 0.9342,
+      "trace_level": {
+        "rw_detected": 80,
+        "rw_total": 80,
+        "wilson_95ci": [
+          0.9542,
+          1.0
+        ],
+        "median_time_to_high_s": 8.0,
+        "p90_time_to_high_s": 20.1,
+        "benign_hours": 0.0,
+        "benign_false_alerts": 0,
+        "benign_false_alerts_per_hr": 0.0
+      }
+    },
+    "intermittent_50pct": {
+      "bin_recall_at_0_5": 0.9414,
+      "trace_level": {
+        "rw_detected": 80,
+        "rw_total": 80,
+        "wilson_95ci": [
+          0.9542,
+          1.0
+        ],
+        "median_time_to_high_s": 9.0,
+        "p90_time_to_high_s": 19.1,
+        "benign_hours": 0.0,
+        "benign_false_alerts": 0,
+        "benign_false_alerts_per_hr": 0.0
+      }
+    },
+    "slow_spread_regions": {
+      "bin_recall_at_0_5": 0.9952,
+      "trace_level": {
+        "rw_detected": 80,
+        "rw_total": 80,
+        "wilson_95ci": [
+          0.9542,
+          1.0
+        ],
+        "median_time_to_high_s": 5.0,
+        "p90_time_to_high_s": 5.0,
+        "benign_hours": 0.0,
+        "benign_false_alerts": 0,
+        "benign_false_alerts_per_hr": 0.0
+      }
+    }
+  },
+  "ransmap_entropy_ablation_rgx_e1": {
+    "unit": "per_bin",
+    "n_bins": 23333,
+    "roc_auc": 0.6801,
+    "pr_auc": 0.7978,
+    "precision": 0.7694,
+    "recall": 0.6595,
+    "f1": 0.7102,
+    "fpr": 0.4242,
+    "brier": 0.2487,
+    "tp": 10496,
+    "fp": 3146,
+    "fn": 5420,
+    "tn": 4271
+  }
+}
