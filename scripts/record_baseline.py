@@ -1,12 +1,13 @@
-"""Record one-second benign live telemetry for local threshold calibration."""
+"""Record one-second benign live telemetry through the real LiveCollector pipeline."""
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import math
 import sys
+import tempfile
 import time
-from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -14,46 +15,11 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-import psutil
-from watchdog.events import FileSystemEventHandler
-from watchdog.observers import Observer
-
 from src.common.config import load_config
-from src.runtime.live_collector import calculate_live_risk
-
-
-class BaselineHandler(FileSystemEventHandler):
-    def __init__(self, events: dict[str, int], extensions: set[str]) -> None:
-        self.events = events
-        self.extensions = extensions
-
-    def _file(self, name: str, path: str, old_path: str | None = None) -> None:
-        self.events[name] += 1
-        suffix = Path(path).suffix.lower()
-        old_suffix = Path(old_path).suffix.lower() if old_path else ""
-        if suffix and suffix != old_suffix:
-            self.extensions.add(suffix)
-
-    def on_created(self, event: Any) -> None:
-        if not event.is_directory:
-            self._file("created", event.src_path)
-
-    def on_modified(self, event: Any) -> None:
-        if not event.is_directory:
-            self._file("modified", event.src_path)
-
-    def on_deleted(self, event: Any) -> None:
-        if not event.is_directory:
-            self._file("deleted", event.src_path)
-
-    def on_moved(self, event: Any) -> None:
-        if not event.is_directory:
-            self._file("renamed", event.dest_path, event.src_path)
-
-
-def _write_bytes() -> int:
-    counters = psutil.disk_io_counters()
-    return int(counters.write_bytes if counters else 0)
+from src.common.db import Database
+from src.common.models import ModelBundle
+from src.runtime.live_collector import LiveCollector
+from src.runtime.risk_engine import RiskEngine
 
 
 def _percentile(values: list[float], percentile: float) -> float:
@@ -64,62 +30,83 @@ def _percentile(values: list[float], percentile: float) -> float:
     return float(ordered[index])
 
 
-def record(duration: float, watch_paths: list[Path], output_dir: Path) -> dict[str, Any]:
+def record(
+    duration: float,
+    watch_paths: list[Path],
+    output_dir: Path,
+    cfg: dict[str, Any] | None = None,
+    interval: float = 1.0,
+) -> dict[str, Any]:
     output_dir.mkdir(parents=True, exist_ok=True)
-    for path in watch_paths:
-        path.mkdir(parents=True, exist_ok=True)
-    events: dict[str, int] = defaultdict(int)
-    extensions: set[str] = set()
-    handler = BaselineHandler(events, extensions)
-    observer = Observer()
-    for path in watch_paths:
-        observer.schedule(handler, str(path), recursive=True)
-    observer.start()
+    local_cfg = copy.deepcopy(cfg if cfg is not None else load_config())
+    local_cfg["live"]["watch_paths"] = [str(path) for path in watch_paths]
+
+    models = ModelBundle()
+    engine = RiskEngine(local_cfg, models)
     rows: list[dict[str, Any]] = []
-    previous_bytes = _write_bytes()
-    started = time.time()
-    try:
-        while time.time() - started < duration:
-            time.sleep(1)
-            current_bytes = _write_bytes()
-            write_mb = max(0, current_bytes - previous_bytes) / 1_000_000
-            previous_bytes = current_bytes
-            row = {
-                "ts": time.time(),
-                "files_modified_per_s": events["modified"],
-                "files_renamed_per_s": events["renamed"],
-                "files_deleted_per_s": events["deleted"],
-                "new_extensions_per_s": len(extensions),
-                "encrypted_looking_per_s": 0,
-                "write_mb_per_s": write_mb,
-                "honeypot_touched": False,
-            }
-            row["live_risk"] = calculate_live_risk(
-                row["files_modified_per_s"], row["files_renamed_per_s"],
-                0, row["new_extensions_per_s"], write_mb,
-            )
-            rows.append(row)
-            events.clear()
-            extensions.clear()
-    finally:
-        observer.stop()
-        observer.join(timeout=3)
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        db = Database(Path(tmp_dir) / "baseline.db")
+        collector = LiveCollector(local_cfg, db, engine)
+        collector.start_observer()
+        previous_bytes = collector._write_bytes()
+        started = time.time()
+        try:
+            while time.time() - started < duration:
+                time.sleep(interval)
+                result, previous_bytes = collector.step_window(previous_bytes, persist=False)
+                sig = result["signals"]
+                rows.append({
+                    "ts": result["ts"],
+                    "files_modified_per_s": sig["files_modified_per_s"],
+                    "files_renamed_per_s": sig["files_renamed_per_s"],
+                    "files_deleted_per_s": sig["files_deleted_per_s"],
+                    "new_extensions_per_s": sig["new_extensions_per_s"],
+                    "encrypted_looking_per_s": sig["encrypted_looking_per_s"],
+                    "write_mb_per_s": sig["write_mb_per_s"],
+                    "honeypot_touched": sig["honeypot_touched"],
+                    "live_risk": result["raw"],
+                    "ema_risk": result["risk"],
+                    "state": result["state"],
+                    "trajectory": result["trajectory"],
+                    "stage": result["stage"],
+                })
+        finally:
+            collector.stop()
+
+    elapsed = max(time.time() - started, 1e-9)
+    hours = elapsed / 3600.0
     jsonl = output_dir / f"baseline_{int(started)}.jsonl"
     with jsonl.open("w", encoding="utf-8") as handle:
         for row in rows:
             handle.write(json.dumps(row) + "\n")
+
     signals = {
         key: _percentile([float(row[key]) for row in rows], 0.999)
         for key in (
-            "files_modified_per_s", "files_renamed_per_s",
-            "encrypted_looking_per_s", "new_extensions_per_s", "write_mb_per_s",
+            "files_modified_per_s",
+            "files_renamed_per_s",
+            "encrypted_looking_per_s",
+            "new_extensions_per_s",
+            "write_mb_per_s",
+            "live_risk",
+            "ema_risk",
         )
     }
+    false_high_windows = sum(row["state"] in {"High", "Critical"} for row in rows)
+    false_critical_windows = sum(row["state"] == "Critical" for row in rows)
     report = {
-        "duration_s": time.time() - started,
+        "duration_s": elapsed,
         "windows": len(rows),
-        "false_high_per_hour": sum(row["live_risk"] >= 60 for row in rows) / max(duration / 3600, 1e-9),
-        "false_critical_per_hour": sum(row["live_risk"] >= 80 for row in rows) / max(duration / 3600, 1e-9),
+        "watch_paths": [str(path) for path in watch_paths],
+        "false_high_windows": false_high_windows,
+        "false_critical_windows": false_critical_windows,
+        "false_high_per_hour": false_high_windows / hours,
+        "false_critical_per_hour": false_critical_windows / hours,
+        "raw_high_per_hour": sum(row["live_risk"] >= 60 for row in rows) / hours,
+        "raw_critical_per_hour": sum(row["live_risk"] >= 80 for row in rows) / hours,
+        "honeypot_hits": sum(1 for row in rows if row["honeypot_touched"]),
+        "encrypted_looking_total": sum(int(row["encrypted_looking_per_s"]) for row in rows),
         "p999": signals,
         "jsonl": str(jsonl),
     }
@@ -139,7 +126,7 @@ def main() -> None:
     paths = [Path(value) for value in args.watch_path] if args.watch_path else [
         Path(value) for value in cfg["live"]["watch_paths"]
     ]
-    print(json.dumps(record(args.duration, paths, args.output), indent=2))
+    print(json.dumps(record(args.duration, paths, args.output, cfg=cfg), indent=2))
 
 
 if __name__ == "__main__":

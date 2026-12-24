@@ -86,20 +86,25 @@ class LiveCollector:
     def _key(path: str | Path) -> str:
         return os.path.normcase(os.path.abspath(os.fspath(path)))
 
+    def start_observer(self) -> None:
+        if self._observer is not None:
+            return
+        for path in self.paths:
+            path.mkdir(parents=True, exist_ok=True)
+            self._create_honeypots(path)
+        handler = self._make_handler()
+        self._observer = self.Observer()
+        for path in self.paths:
+            self._observer.schedule(handler, str(path), recursive=True)
+        self._observer.start()
+
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
             return
         self._stop.clear()
         self._incident_id = None
         try:
-            for path in self.paths:
-                path.mkdir(parents=True, exist_ok=True)
-                self._create_honeypots(path)
-            handler = self._make_handler()
-            self._observer = self.Observer()
-            for path in self.paths:
-                self._observer.schedule(handler, str(path), recursive=True)
-            self._observer.start()
+            self.start_observer()
             self._thread = threading.Thread(target=self._run, name="ransomguard-live", daemon=True)
             self._thread.start()
         except Exception:
@@ -211,49 +216,81 @@ class LiveCollector:
                 self._events["honeypot"] += 1
                 self._folder_events[folder]["honeypot"] += 1
 
-    def _run(self) -> None:
-        previous = self._write_bytes()
-        while not self._stop.wait(1.0):
-            with self._lock:
-                events = dict(self._events)
-                folders = {name: dict(values) for name, values in self._folder_events.items()}
-                modified = self._modified[:5]
-                self._events.clear()
-                self._folder_events.clear()
-                self._modified.clear()
-            current = self._write_bytes()
-            write_mb = max(0.0, current - previous) / 1_000_000.0
-            previous = current
-            encrypted_flags = [self._looks_encrypted(path) for path in modified]
-            encrypted = sum(encrypted_flags)
-            events["encrypted_looking"] = encrypted
-            for path, is_encrypted in zip(modified, encrypted_flags):
-                if is_encrypted:
-                    folders.setdefault(str(path.parent), {}).setdefault("encrypted_looking", 0)
-                    folders[str(path.parent)]["encrypted_looking"] += 1
-            risk = calculate_live_risk(events.get("modified", 0), events.get("renamed", 0),
-                                       encrypted, events.get("new_extensions", 0), write_mb,
-                                       events.get("honeypot", 0) > 0)
-            features = {name: 0.0 for name in self.engine.models.features}
-            feature_status = {name: "Missing" for name in self.engine.models.features}
-            result = self.engine.update(
-                features,
-                time.time(),
-                "LIVE",
-                raw_risk=risk,
-                features_available=False,
-                feature_status=feature_status,
-            )
-            result.update({"source": "LIVE", "top_processes": self._process_write_rates()})
-            self.last_process_rates = result["top_processes"]
+    def step_window(
+        self,
+        previous_bytes: int,
+        now: float | None = None,
+        persist: bool = True,
+    ) -> tuple[dict[str, Any], int]:
+        with self._lock:
+            events = dict(self._events)
+            folders = {name: dict(values) for name, values in self._folder_events.items()}
+            modified = self._modified[:5]
+            self._events.clear()
+            self._folder_events.clear()
+            self._modified.clear()
+        current = self._write_bytes()
+        write_mb = max(0.0, current - previous_bytes) / 1_000_000.0
+        encrypted_flags = [self._looks_encrypted(path) for path in modified]
+        encrypted = sum(encrypted_flags)
+        events["encrypted_looking"] = encrypted
+        for path, is_encrypted in zip(modified, encrypted_flags):
+            if is_encrypted:
+                folders.setdefault(str(path.parent), {}).setdefault("encrypted_looking", 0)
+                folders[str(path.parent)]["encrypted_looking"] += 1
+        honeypot_touched = events.get("honeypot", 0) > 0
+        risk = calculate_live_risk(
+            events.get("modified", 0),
+            events.get("renamed", 0),
+            encrypted,
+            events.get("new_extensions", 0),
+            write_mb,
+            honeypot_touched,
+        )
+        features = {name: 0.0 for name in self.engine.models.features}
+        feature_status = {name: "Missing" for name in self.engine.models.features}
+        ts = time.time() if now is None else now
+        result = self.engine.update(
+            features,
+            ts,
+            "LIVE",
+            raw_risk=risk,
+            features_available=False,
+            feature_status=feature_status,
+        )
+        result.update({
+            "source": "LIVE",
+            "top_processes": self._process_write_rates(),
+            "signals": {
+                "files_modified_per_s": events.get("modified", 0),
+                "files_renamed_per_s": events.get("renamed", 0),
+                "files_deleted_per_s": events.get("deleted", 0),
+                "new_extensions_per_s": events.get("new_extensions", 0),
+                "encrypted_looking_per_s": encrypted,
+                "write_mb_per_s": write_mb,
+                "honeypot_touched": honeypot_touched,
+            },
+        })
+        self.last_process_rates = result["top_processes"]
+        if persist:
             self.db.add_window(result)
             self._sync_incident(result)
             for folder, values in folders.items():
-                folder_risk = calculate_live_risk(values.get("modified", 0), values.get("renamed", 0),
-                                                  values.get("encrypted_looking", 0), values.get("new_extensions", 0),
-                                                  write_mb, values.get("honeypot", 0) > 0)
+                folder_risk = calculate_live_risk(
+                    values.get("modified", 0),
+                    values.get("renamed", 0),
+                    values.get("encrypted_looking", 0),
+                    values.get("new_extensions", 0),
+                    write_mb,
+                    values.get("honeypot", 0) > 0,
+                )
                 self.db.add_asset(result["ts"], "LIVE", None, folder, folder_risk)
+        return result, current
 
+    def _run(self) -> None:
+        previous = self._write_bytes()
+        while not self._stop.wait(1.0):
+            _, previous = self.step_window(previous)
     def _looks_encrypted(self, path: Path) -> int:
         try:
             data = path.read_bytes()[:65536]

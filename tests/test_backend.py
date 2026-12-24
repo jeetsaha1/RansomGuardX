@@ -204,6 +204,72 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(db.incident(second_id)["status"], "OPEN")
             self.assertEqual(len(db.incidents()), 2)
             self.assertEqual(len(db.active_incidents()), 1)
+    def test_record_baseline_uses_live_collector_pipeline(self):
+        import copy
+        import json
+        import threading
+        from scripts.record_baseline import record
+
+        cfg = copy.deepcopy(self.cfg)
+        cfg["live"]["honeypots_per_folder"] = 1
+
+        with tempfile.TemporaryDirectory() as directory:
+            watch_dir = Path(directory) / "watch"
+            out_dir = Path(directory) / "out"
+            watch_dir.mkdir(parents=True, exist_ok=True)
+
+            # 1. Verify step_window captures encrypted-looking, honeypot, and debounce
+            db = Database(Path(directory) / "step.db")
+            collector = LiveCollector(cfg, db, RiskEngine(cfg, self.models))
+            collector._create_honeypots(watch_dir)
+            honeypot = watch_dir / "~budget_2024_0.xlsx"
+            high_entropy = watch_dir / "enc.bin"
+            high_entropy.write_bytes(bytes(range(256)) * 256)
+            collector._record("modified", str(high_entropy))
+            collector._record("modified", str(honeypot))
+            step_res, _ = collector.step_window(
+                collector._write_bytes(), now=1.0, persist=False
+            )
+            self.assertEqual(step_res["signals"]["encrypted_looking_per_s"], 1)
+            self.assertTrue(step_res["signals"]["honeypot_touched"])
+            self.assertGreaterEqual(step_res["raw"], 85.0)
+            self.assertEqual(step_res["state"], "Normal")  # debounced on single spike
+
+            # 2. Verify record_baseline.py runs end-to-end through LiveCollector
+            live_watch = Path(directory) / "live_watch"
+
+            def simulate_activity() -> None:
+                decoy = live_watch / "~budget_2024_0.xlsx"
+                deadline = time.time() + 10.0
+                while not decoy.exists() and time.time() < deadline:
+                    time.sleep(0.05)
+                time.sleep(0.3)
+                payload = live_watch / "payload.bin"
+                payload.write_bytes(bytes(range(256)) * 256)
+                time.sleep(0.05)
+                payload.write_bytes(bytes(range(256)) * 256)
+                decoy.write_bytes(b"touched" * 64)
+
+            worker = threading.Thread(target=simulate_activity, daemon=True)
+            worker.start()
+            report = record(
+                duration=2.0,
+                watch_paths=[live_watch],
+                output_dir=out_dir,
+                cfg=cfg,
+                interval=0.25,
+            )
+            worker.join(timeout=5)
+
+            self.assertTrue((out_dir / "baseline_summary.json").exists())
+            self.assertGreater(report["windows"], 0)
+            self.assertGreaterEqual(report["encrypted_looking_total"], 1)
+            self.assertGreaterEqual(report["honeypot_hits"], 1)
+            self.assertIn("ema_risk", report["p999"])
+            lines = Path(report["jsonl"]).read_text(encoding="utf-8").splitlines()
+            first_row = json.loads(lines[0])
+            self.assertIn("ema_risk", first_row)
+            self.assertIn("state", first_row)
 
 
 
