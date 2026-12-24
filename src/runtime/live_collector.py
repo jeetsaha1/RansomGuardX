@@ -128,8 +128,30 @@ class LiveCollector:
             "status": "running" if running else "stopped",
             "watch_paths": [str(path) for path in self.paths],
             "top_processes": self.last_process_rates,
-            "incident_id": self._incident_id,
+            "incident_id": self._active_incident_id(),
         }
+
+    def _active_incident_id(self) -> int | None:
+        if self._incident_id is None:
+            return None
+        incident = self.db.incident(self._incident_id)
+        if incident is None or incident.get("status") != "OPEN":
+            self._incident_id = None
+        return self._incident_id
+    def _sync_incident(self, result: dict[str, Any]) -> None:
+        active_id = self._active_incident_id()
+        if result["state"] not in {"High", "Critical"}:
+            return
+        if active_id is None:
+            self._incident_id = self.db.open_incident(
+                result["ts"], "LIVE", None, result["risk"],
+                result["state"], result["stage"],
+            )
+        else:
+            self.db.update_incident(
+                active_id, result["ts"], result["risk"],
+                result["state"], result["stage"],
+            )
 
     def _create_honeypots(self, folder: Path) -> None:
         count = max(0, int(self.cfg["live"].get("honeypots_per_folder", 0)))
@@ -225,17 +247,7 @@ class LiveCollector:
             result.update({"source": "LIVE", "top_processes": self._process_write_rates()})
             self.last_process_rates = result["top_processes"]
             self.db.add_window(result)
-            if result["state"] in {"High", "Critical"}:
-                if self._incident_id is None:
-                    self._incident_id = self.db.open_incident(
-                        result["ts"], "LIVE", None, result["risk"],
-                        result["state"], result["stage"],
-                    )
-                else:
-                    self.db.update_incident(
-                        self._incident_id, result["ts"], result["risk"],
-                        result["state"], result["stage"],
-                    )
+            self._sync_incident(result)
             for folder, values in folders.items():
                 folder_risk = calculate_live_risk(values.get("modified", 0), values.get("renamed", 0),
                                                   values.get("encrypted_looking", 0), values.get("new_extensions", 0),

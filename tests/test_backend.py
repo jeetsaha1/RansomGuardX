@@ -161,6 +161,52 @@ class BackendTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ModelBundle(tmp_models)
 
+    def test_live_collector_reopens_incident_after_release(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = Database(Path(directory) / "live_reopen.db")
+            collector = LiveCollector(
+                self.cfg, db, RiskEngine(self.cfg, self.models)
+            )
+            # 1. First High/Critical state opens the first incident
+            collector._sync_incident(
+                {"ts": 100.0, "risk": 75.0, "state": "High", "stage": "Unavailable"}
+            )
+            first_id = collector.status()["incident_id"]
+            self.assertIsNotNone(first_id)
+            self.assertEqual(db.incident(first_id)["status"], "OPEN")
+
+            # 2. Escalation while open updates the same incident (no duplicate)
+            collector._sync_incident(
+                {"ts": 101.0, "risk": 92.0, "state": "Critical", "stage": "Unavailable"}
+            )
+            self.assertEqual(collector.status()["incident_id"], first_id)
+            self.assertEqual(db.incident(first_id)["peak_risk"], 92.0)
+            self.assertEqual(len(db.incidents()), 1)
+
+            # 3. Release/close clears the collector's active incident_id
+            db.close_incident(first_id, 102.0, status="CLOSED")
+            self.assertIsNone(collector.status()["incident_id"])
+
+            # 4. Normal traffic after release does not open a new incident
+            collector._sync_incident(
+                {"ts": 103.0, "risk": 10.0, "state": "Normal", "stage": "Unavailable"}
+            )
+            self.assertIsNone(collector.status()["incident_id"])
+            self.assertEqual(len(db.incidents()), 1)
+
+            # 5. A new High/Critical attack after release opens a brand-new incident
+            collector._sync_incident(
+                {"ts": 104.0, "risk": 88.0, "state": "Critical", "stage": "Unavailable"}
+            )
+            second_id = collector.status()["incident_id"]
+            self.assertIsNotNone(second_id)
+            self.assertNotEqual(second_id, first_id)
+            self.assertEqual(db.incident(second_id)["status"], "OPEN")
+            self.assertEqual(len(db.incidents()), 2)
+            self.assertEqual(len(db.active_incidents()), 1)
+
+
+
 
 if __name__ == "__main__":
     unittest.main()
