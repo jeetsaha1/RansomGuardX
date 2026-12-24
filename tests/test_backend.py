@@ -270,6 +270,70 @@ class BackendTests(unittest.TestCase):
             first_row = json.loads(lines[0])
             self.assertIn("ema_risk", first_row)
             self.assertIn("state", first_row)
+    def test_live_collector_health_metrics(self):
+        import copy
+        import threading
+
+        cfg = copy.deepcopy(self.cfg)
+        cfg["live"]["honeypots_per_folder"] = 0
+
+        with tempfile.TemporaryDirectory() as directory:
+            watch_dir = Path(directory) / "watch"
+            watch_dir.mkdir(parents=True, exist_ok=True)
+            cfg["live"]["watch_paths"] = [str(watch_dir)]
+
+            # Create sample files before starting the observer
+            files = []
+            for idx in range(7):
+                path = watch_dir / f"file_{idx}.txt"
+                path.write_text("benign content", encoding="utf-8")
+                files.append(path)
+
+            db = Database(Path(directory) / "health.db")
+            collector = LiveCollector(cfg, db, RiskEngine(cfg, self.models))
+
+            # 1. Before starting: STOPPED
+            self.assertEqual(collector.health()["state"], "STOPPED")
+            self.assertIn("health", collector.status())
+
+            # 2. Observer running with valid watch path: HEALTHY
+            collector.start_observer()
+            try:
+                self.assertEqual(collector.health()["state"], "HEALTHY")
+                self.assertTrue(collector.health()["observer_alive"])
+
+                # 3. More than 5 modified files in one window triggers DEGRADED
+                for path in files:
+                    collector._record("modified", str(path))
+                result, _ = collector.step_window(
+                    collector._write_bytes(), now=10.0, persist=False
+                )
+                health = result["collector_health"]
+                self.assertEqual(health["state"], "DEGRADED")
+                self.assertIn("file_inspection_capped", health["reasons"])
+                self.assertGreaterEqual(health["events_dropped"], 2)
+                self.assertGreaterEqual(health["events_received"], 7)
+                self.assertEqual(health["windows_processed"], 1)
+                self.assertEqual(health["last_window_ts"], 10.0)
+
+                # 4. Unreadable/missing file increments read_errors
+                self.assertEqual(
+                    collector._looks_encrypted(watch_dir / "missing.bin"), 0
+                )
+                self.assertEqual(collector.health()["read_errors"], 1)
+                self.assertIn("file_read_errors", collector.health()["reasons"])
+            finally:
+                collector.stop()
+
+            # 5. Stopped cleanly: STOPPED again
+            self.assertEqual(collector.health()["state"], "STOPPED")
+
+            # 6. Loop thread alive while observer is down: BLIND
+            collector._thread = threading.current_thread()
+            blind = collector.health()
+            self.assertEqual(blind["state"], "BLIND")
+            self.assertIn("observer_not_running", blind["reasons"])
+            collector._thread = None
 
 
 

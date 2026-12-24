@@ -81,6 +81,14 @@ class LiveCollector:
         self._incident_id: int | None = None
         self._agent_paths = {os.path.normcase(os.path.abspath(__file__))}
         self._last_process_bytes: dict[int, int] = {}
+        self._started_ts: float | None = None
+        self._last_event_ts: float | None = None
+        self._last_window_ts: float | None = None
+        self._windows_processed: int = 0
+        self._events_received: int = 0
+        self._events_dropped: int = 0
+        self._read_errors: int = 0
+        self._disk_io_errors: int = 0
 
     @staticmethod
     def _key(path: str | Path) -> str:
@@ -89,9 +97,14 @@ class LiveCollector:
     def start_observer(self) -> None:
         if self._observer is not None:
             return
+        def start_observer(self) -> None:
+            if self._observer is not None:
+               return
+        self._started_ts = time.time()
         for path in self.paths:
-            path.mkdir(parents=True, exist_ok=True)
-            self._create_honeypots(path)
+            for path in self.paths:
+                path.mkdir(parents=True, exist_ok=True)
+                self._create_honeypots(path)
         handler = self._make_handler()
         self._observer = self.Observer()
         for path in self.paths:
@@ -127,6 +140,50 @@ class LiveCollector:
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=3)
 
+    
+
+    def health(self) -> dict[str, Any]:
+        thread_alive = self._thread is not None and self._thread.is_alive()
+        observer_alive = self._observer is not None and self._observer.is_alive()
+        missing_paths = [str(path) for path in self.paths if not path.exists()]
+        reasons: list[str] = []
+
+        if not thread_alive and not observer_alive:
+            state = "STOPPED"
+        elif not observer_alive:
+            state = "BLIND"
+            reasons.append("observer_not_running")
+        elif self.paths and len(missing_paths) == len(self.paths):
+            state = "BLIND"
+            reasons.append("all_watch_paths_unavailable")
+        else:
+            if missing_paths:
+                reasons.append("watch_path_unavailable")
+            if self._events_dropped > 0:
+                reasons.append("file_inspection_capped")
+            if self._read_errors > 0:
+                reasons.append("file_read_errors")
+            if self._disk_io_errors > 0:
+                reasons.append("disk_io_unavailable")
+            state = "DEGRADED" if reasons else "HEALTHY"
+
+        return {
+            "state": state,
+            "reasons": reasons,
+            "observer_alive": observer_alive,
+            "thread_alive": thread_alive,
+            "started_ts": self._started_ts,
+            "last_event_ts": self._last_event_ts,
+            "last_window_ts": self._last_window_ts,
+            "windows_processed": self._windows_processed,
+            "events_received": self._events_received,
+            "events_dropped": self._events_dropped,
+            "read_errors": self._read_errors,
+            "disk_io_errors": self._disk_io_errors,
+            "watch_paths_total": len(self.paths),
+            "watch_paths_missing": missing_paths,
+        }
+
     def status(self) -> dict[str, Any]:
         running = self._thread is not None and self._thread.is_alive()
         return {
@@ -134,8 +191,8 @@ class LiveCollector:
             "watch_paths": [str(path) for path in self.paths],
             "top_processes": self.last_process_rates,
             "incident_id": self._active_incident_id(),
+            "health": self.health(),
         }
-
     def _active_incident_id(self) -> int | None:
         if self._incident_id is None:
             return None
@@ -201,6 +258,8 @@ class LiveCollector:
     def _record(self, name: str, path: str, old_path: str | None = None) -> None:
         key = self._key(path)
         with self._lock:
+            self._events_received += 1
+            self._last_event_ts = time.time()
             self._events[name] += 1
             folder = str(Path(path).parent)
             self._folder_events[folder][name] += 1
@@ -225,6 +284,7 @@ class LiveCollector:
         with self._lock:
             events = dict(self._events)
             folders = {name: dict(values) for name, values in self._folder_events.items()}
+            self._events_dropped += max(0, len(self._modified) - 5)
             modified = self._modified[:5]
             self._events.clear()
             self._folder_events.clear()
@@ -250,6 +310,8 @@ class LiveCollector:
         features = {name: 0.0 for name in self.engine.models.features}
         feature_status = {name: "Missing" for name in self.engine.models.features}
         ts = time.time() if now is None else now
+        self._windows_processed += 1
+        self._last_window_ts = ts
         result = self.engine.update(
             features,
             ts,
@@ -260,6 +322,7 @@ class LiveCollector:
         )
         result.update({
             "source": "LIVE",
+            "collector_health": self.health(),
             "top_processes": self._process_write_rates(),
             "signals": {
                 "files_modified_per_s": events.get("modified", 0),
@@ -295,6 +358,7 @@ class LiveCollector:
         try:
             data = path.read_bytes()[:65536]
         except (OSError, ValueError):
+            self._read_errors += 1
             return 0
         if not data:
             return 0
@@ -327,5 +391,12 @@ class LiveCollector:
         return sorted(rates, key=lambda item: item["write_bytes"], reverse=True)[:5]
 
     def _write_bytes(self) -> int:
-        counters = self.psutil.disk_io_counters()
-        return int(counters.write_bytes if counters else 0)
+        try:
+            counters = self.psutil.disk_io_counters()
+        except (OSError, AttributeError, self.psutil.Error):
+            self._disk_io_errors += 1
+            return 0
+        if counters is None:
+            self._disk_io_errors += 1
+            return 0
+        return int(counters.write_bytes)
