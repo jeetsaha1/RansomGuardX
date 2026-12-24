@@ -97,14 +97,10 @@ class LiveCollector:
     def start_observer(self) -> None:
         if self._observer is not None:
             return
-        def start_observer(self) -> None:
-            if self._observer is not None:
-               return
         self._started_ts = time.time()
         for path in self.paths:
-            for path in self.paths:
-                path.mkdir(parents=True, exist_ok=True)
-                self._create_honeypots(path)
+            path.mkdir(parents=True, exist_ok=True)
+            self._create_honeypots(path)
         handler = self._make_handler()
         self._observer = self.Observer()
         for path in self.paths:
