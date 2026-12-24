@@ -44,6 +44,7 @@ def record(
     models = ModelBundle()
     engine = RiskEngine(local_cfg, models)
     rows: list[dict[str, Any]] = []
+    encrypted_looking_total = 0
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         db = Database(Path(tmp_dir) / "baseline.db")
@@ -51,13 +52,29 @@ def record(
         collector.start_observer()
         previous_bytes = collector._write_bytes()
         started = time.time()
+        last_tick = started
+        next_tick = started + interval
         try:
             while time.time() - started < duration:
-                time.sleep(interval)
-                result, previous_bytes = collector.step_window(previous_bytes, persist=False)
+                sleep_for = next_tick - time.time()
+                if sleep_for > 0:
+                    time.sleep(sleep_for)
+                now_ts = time.time()
+                dt = max(now_ts - last_tick, 1e-3)
+                last_tick = now_ts
+                next_tick = max(next_tick + interval, now_ts)
+                result, previous_bytes = collector.step_window(
+                    previous_bytes,
+                    now=now_ts,
+                    persist=False,
+                    dt=dt,
+                    include_processes=False,
+                )
                 sig = result["signals"]
+                encrypted_looking_total += int(sig["encrypted_looking_count"])
                 rows.append({
                     "ts": result["ts"],
+                    "dt_s": dt,
                     "files_modified_per_s": sig["files_modified_per_s"],
                     "files_renamed_per_s": sig["files_renamed_per_s"],
                     "files_deleted_per_s": sig["files_deleted_per_s"],
@@ -106,7 +123,7 @@ def record(
         "raw_high_per_hour": sum(row["live_risk"] >= 60 for row in rows) / hours,
         "raw_critical_per_hour": sum(row["live_risk"] >= 80 for row in rows) / hours,
         "honeypot_hits": sum(1 for row in rows if row["honeypot_touched"]),
-        "encrypted_looking_total": sum(int(row["encrypted_looking_per_s"]) for row in rows),
+        "encrypted_looking_total": encrypted_looking_total,
         "p999": signals,
         "jsonl": str(jsonl),
     }

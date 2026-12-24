@@ -280,7 +280,10 @@ class LiveCollector:
         previous_bytes: int,
         now: float | None = None,
         persist: bool = True,
+        dt: float = 1.0,
+        include_processes: bool = True,
     ) -> tuple[dict[str, Any], int]:
+        elapsed = max(float(dt), 1e-3)
         with self._lock:
             events = dict(self._events)
             folders = {name: dict(values) for name, values in self._folder_events.items()}
@@ -290,7 +293,7 @@ class LiveCollector:
             self._folder_events.clear()
             self._modified.clear()
         current = self._write_bytes()
-        write_mb = max(0.0, current - previous_bytes) / 1_000_000.0
+        write_mb = (max(0.0, current - previous_bytes) / 1_000_000.0) / elapsed
         encrypted_flags = [self._looks_encrypted(path) for path in modified]
         encrypted = sum(encrypted_flags)
         events["encrypted_looking"] = encrypted
@@ -299,11 +302,16 @@ class LiveCollector:
                 folders.setdefault(str(path.parent), {}).setdefault("encrypted_looking", 0)
                 folders[str(path.parent)]["encrypted_looking"] += 1
         honeypot_touched = events.get("honeypot", 0) > 0
+        mod_rate = events.get("modified", 0) / elapsed
+        ren_rate = events.get("renamed", 0) / elapsed
+        del_rate = events.get("deleted", 0) / elapsed
+        ext_rate = events.get("new_extensions", 0) / elapsed
+        enc_rate = encrypted / elapsed
         risk = calculate_live_risk(
-            events.get("modified", 0),
-            events.get("renamed", 0),
-            encrypted,
-            events.get("new_extensions", 0),
+            mod_rate,
+            ren_rate,
+            enc_rate,
+            ext_rate,
             write_mb,
             honeypot_touched,
         )
@@ -320,16 +328,18 @@ class LiveCollector:
             features_available=False,
             feature_status=feature_status,
         )
+        top_processes = self._process_write_rates() if include_processes else []
         result.update({
             "source": "LIVE",
             "collector_health": self.health(),
-            "top_processes": self._process_write_rates(),
+            "top_processes": top_processes,
             "signals": {
-                "files_modified_per_s": events.get("modified", 0),
-                "files_renamed_per_s": events.get("renamed", 0),
-                "files_deleted_per_s": events.get("deleted", 0),
-                "new_extensions_per_s": events.get("new_extensions", 0),
-                "encrypted_looking_per_s": encrypted,
+                "files_modified_per_s": mod_rate,
+                "files_renamed_per_s": ren_rate,
+                "files_deleted_per_s": del_rate,
+                "new_extensions_per_s": ext_rate,
+                "encrypted_looking_per_s": enc_rate,
+                "encrypted_looking_count": encrypted,
                 "write_mb_per_s": write_mb,
                 "honeypot_touched": honeypot_touched,
             },
@@ -340,10 +350,10 @@ class LiveCollector:
             self._sync_incident(result)
             for folder, values in folders.items():
                 folder_risk = calculate_live_risk(
-                    values.get("modified", 0),
-                    values.get("renamed", 0),
-                    values.get("encrypted_looking", 0),
-                    values.get("new_extensions", 0),
+                    values.get("modified", 0) / elapsed,
+                    values.get("renamed", 0) / elapsed,
+                    values.get("encrypted_looking", 0) / elapsed,
+                    values.get("new_extensions", 0) / elapsed,
                     write_mb,
                     values.get("honeypot", 0) > 0,
                 )
