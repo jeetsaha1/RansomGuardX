@@ -1,0 +1,26 @@
+{
+  "policy_contract_version": "1.0.0",
+  "owner": "Member 3 (Response & Policy Lead)",
+  "anti_rollback_counter": 1,
+  "time_budgets": {
+    "T_contain_seconds": 30.0,
+    "T_approve_seconds": 300.0
+  },
+  "protected_processes": [
+    "system", "idle", "explorer.exe", "svchost.exe",
+    "csrss.exe", "lsass.exe", "services.exe", "smss.exe", "wininit.exe"
+  ],
+  "fail_safe_rules": {
+    "enabled": true,
+    "required_severity": "Critical",
+    "min_independent_evidence_families": 2,
+    "required_attribution_class": "DIRECT_OS",
+    "permitted_fail_safe_action": "SUSPEND_VERIFIED_PROCESS_TREE",
+    "forbidden_fail_safe_actions": [
+      "TERMINATE_PROCESS",
+      "QUARANTINE_VICTIM_FILES",
+      "ISOLATE_NETWORK",
+      "DELETE_FILE"
+    ]
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "playbook_contract_version": "1.0.0",
+  "playbooks": [
+    {
+      "playbook_id": "pb_suspend_process",
+      "target_type": "threat_artifact",
+      "reversible": true,
+      "requires_approval": true,
+      "fail_safe_eligible": true,
+      "action": "SUSPEND_PROCESS",
+      "rollback_action": "RESUME_PROCESS"
+    },
+    {
+      "playbook_id": "pb_quarantine_artifact",
+      "target_type": "threat_artifact",
+      "reversible": true,
+      "requires_approval": true,
+      "fail_safe_eligible": false,
+      "action": "QUARANTINE_FILE",
+      "rollback_action": "RESTORE_QUARANTINED_FILE"
+    },
+    {
+      "playbook_id": "pb_backup_tamper_containment",
+      "target_type": "threat_artifact",
+      "reversible": true,
+      "requires_approval": false,
+      "fail_safe_eligible": true,
+      "action": "SUSPEND_PROCESS",
+      "rollback_action": "RESUME_PROCESS"
+    }
+  ]
+}
