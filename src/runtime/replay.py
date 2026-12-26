@@ -1,41 +1,63 @@
+import time
 from pathlib import Path
-from typing import Optional, Any
+from typing import Dict, Any, List, Optional
 import pandas as pd
 
 class ReplayEngine:
-    def __init__(self, cfg: Optional[Any] = None, db: Optional[Any] = None, models: Optional[Any] = None, data_path: Optional[Path] = None):
-        self.cfg = cfg
+    def __init__(self, config: Dict[str, Any], db: Any, models: Any, data_path: Optional[Path] = None):
+        self.config = config
         self.db = db
         self.models = models
+        self.data_path = data_path or (Path(__file__).resolve().parent.parent.parent / "data" / "processed" / "features_final.parquet")
         
-        if isinstance(cfg, (str, Path)) and data_path is None:
-            self.data_path = Path(cfg)
-        elif data_path is not None:
-            self.data_path = Path(data_path)
-        else:
-            base_dir = Path(__file__).resolve().parent.parent.parent
-            self.data_path = base_dir / "data" / "processed" / "features_final.parquet"
+        self.running = False
+        self.paused = False
+        self.current_index = 0
+        self.current_trace_id = None
+        self.traces_data = None
 
-    def traces(self):
+    def traces(self) -> List[Dict[str, Any]]:
         columns = ["trace_id", "family", "label_trace", "split"]
-        
-        # Try engines in order; if AppLocker blocks C-DLLs, load via duckdb/polars/pyarrow-py or CSV manifest fallback
         try:
             frame = pd.read_parquet(self.data_path, columns=columns, engine="pyarrow")
         except Exception:
             try:
-                # Attempt fastparquet without C-speedups
-                import fastparquet
-                pf = fastparquet.ParquetFile(str(self.data_path))
-                frame = pf.to_pandas(columns=columns)
+                frame = pd.read_parquet(self.data_path, columns=columns, engine="fastparquet")
             except Exception:
-                # Direct CSV manifest fallback if parquet C-extensions are blocked by OS Application Control
                 csv_fallback = self.data_path.parent / "split_manifest.csv"
                 if csv_fallback.exists():
                     frame = pd.read_csv(csv_fallback)
                 else:
-                    raise ImportError("System Application Control blocked C-DLL parquet loading. Please check AppLocker settings.")
-        
+                    raise ImportError("Parquet engines unavailable and no CSV fallback found.")
+                    
         test_frame = frame[frame["split"] == "test"]
         unique_traces = test_frame.drop_duplicates(subset=["trace_id"])
         return unique_traces.to_dict(orient="records")
+
+    def start(self, trace_id: str):
+        self.current_trace_id = trace_id
+        self.current_index = 0
+        self.running = True
+        self.paused = False
+
+    def seek(self, position: int):
+        self.current_index = max(0, position)
+
+    def pause(self):
+        self.paused = True
+
+    def resume(self):
+        self.paused = False
+
+    def stop(self):
+        self.running = False
+        self.paused = False
+        self.current_index = 0
+
+    def status(self) -> Dict[str, Any]:
+        return {
+            "running": self.running,
+            "paused": self.paused,
+            "current_index": self.current_index,
+            "trace_id": self.current_trace_id
+        }

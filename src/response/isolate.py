@@ -12,7 +12,6 @@ class ResponseError(Exception):
     pass
 
 def calculate_sha256(file_path: Path) -> str:
-    """Computes SHA-256 hash of a target file prior to isolation (P-10)."""
     hasher = hashlib.sha256()
     with open(file_path, "rb") as f:
         for chunk in iter(lambda: f.read(65536), b""):
@@ -20,10 +19,6 @@ def calculate_sha256(file_path: Path) -> str:
     return hasher.hexdigest()
 
 def validate_canonical_path(target_path_str: str, allowed_roots: Optional[List[Path]] = None) -> Path:
-    """
-    Validates path safety (P-10).
-    Checks is_symlink() on raw path and parent folders BEFORE calling .resolve().
-    """
     raw_path = Path(target_path_str)
     
     if raw_path.is_symlink():
@@ -45,12 +40,6 @@ def validate_canonical_path(target_path_str: str, allowed_roots: Optional[List[P
     return resolved
 
 class ResponseEngine:
-    """
-    Member 3 Response Engine.
-    Preserves backwards compatibility for src/api/main.py and tests/test_backend.py
-    while enforcing P-10 (manifest-first quarantine), P-11 (PID + create_time isolation),
-    and Working Rule 6 (dry_run by default).
-    """
     def __init__(self, cfg: Optional[Dict[str, Any]] = None):
         self.cfg = cfg or {}
         resp_cfg = self.cfg.get("response", {})
@@ -71,16 +60,16 @@ class ResponseEngine:
         }
 
     def _ensure_directories(self, custom_manifest_dir: Optional[Path] = None):
-        """Creates required directories on demand."""
         self.quarantine_dir.mkdir(parents=True, exist_ok=True)
         target_manifest = custom_manifest_dir or self.manifest_dir
         target_manifest.mkdir(parents=True, exist_ok=True)
 
     def _validate_destination(self, dest_path: Path) -> Path:
-        """Validates quarantine destination directory safety."""
         resolved = dest_path.resolve()
         quarantine_resolved = self.quarantine_dir.resolve()
-        if not str(resolved).startswith(str(quarantine_resolved)):
+        try:
+            resolved.relative_to(quarantine_resolved)
+        except ValueError:
             raise ResponseError(f"Destination {resolved} outside quarantine directory {quarantine_resolved}")
         return resolved
 
@@ -90,22 +79,21 @@ class ResponseEngine:
         incident_id: str = "inc_default", 
         authorizer: str = "local_policy",
         manifest_root: Optional[Path] = None,
+        live_response: Optional[bool] = None,
+        allowed_roots: Optional[List[Path]] = None,
         **kwargs
     ) -> Dict[str, Any]:
-        """
-        Quarantines files using pre-action manifests and SHA-256 pre-hashing (P-10).
-        Accepts manifest_root for test_backend.py compatibility.
-        """
         target_manifest_dir = manifest_root or self.manifest_dir
         self._ensure_directories(target_manifest_dir)
         results = []
         
-        is_executed_mode = self.live_response and not self.dry_run
+        active_live = self.live_response if live_response is None else live_response
+        is_executed_mode = active_live and not self.dry_run
         mode = "EXECUTED" if is_executed_mode else "DRY_RUN"
         
         for path_str in target_paths:
             try:
-                source_path = validate_canonical_path(path_str)
+                source_path = validate_canonical_path(path_str, allowed_roots=allowed_roots)
                 file_hash = calculate_sha256(source_path)
                 
                 manifest_id = f"man_{incident_id}_{int(datetime.now(timezone.utc).timestamp())}_{file_hash[:8]}"
@@ -115,6 +103,7 @@ class ResponseEngine:
                 
                 manifest_data = {
                     "manifest_id": manifest_id,
+                    "manifest_path": str(manifest_path),
                     "incident_id": incident_id,
                     "original_path": str(source_path),
                     "quarantine_path": str(quarantine_target),
@@ -126,7 +115,6 @@ class ResponseEngine:
                     "status": "MANIFEST_CREATED"
                 }
                 
-                # Write manifest BEFORE file operation
                 with open(manifest_path, "w", encoding="utf-8") as f:
                     json.dump(manifest_data, f, indent=2)
                     
@@ -142,10 +130,15 @@ class ResponseEngine:
             except Exception as e:
                 raise ResponseError(f"Quarantine failed for {path_str}: {e}")
                 
-        return {"mode": mode, "quarantined_files": results}
+        primary_manifest = results[0] if results else {}
+        primary_manifest_path = primary_manifest.get("manifest_path", "")
+        return {
+            "mode": mode,
+            "manifest_path": primary_manifest_path,
+            "quarantined_files": results
+        }
 
-    def suspend_process(self, pid: int, incident_id: str = "inc_default") -> Dict[str, Any]:
-        """Process-identity suspension protecting self-PID and system executables (P-11)."""
+    def suspend_process(self, pid: int, incident_id: str = "inc_default", live_response: Optional[bool] = None, **kwargs) -> Dict[str, Any]:
         self._ensure_directories()
         
         if pid == os.getpid():
@@ -177,7 +170,8 @@ class ResponseEngine:
 
         registry[str(pid)] = identity_record
 
-        is_executed_mode = self.live_response and not self.dry_run
+        active_live = self.live_response if live_response is None else live_response
+        is_executed_mode = active_live and not self.dry_run
         if is_executed_mode:
             proc.suspend()
             identity_record["status"] = "SUSPENDED"
@@ -189,33 +183,45 @@ class ResponseEngine:
 
         return identity_record
 
-    def release(self, incident_id: str) -> Dict[str, Any]:
-        """Restores quarantined files and resumes suspended processes with hash verification (P-10/P-12)."""
+    def release(self, target_identifier: str) -> Dict[str, Any]:
+        """Supports releasing by manifest_path OR incident_id."""
         self._ensure_directories()
         restored_files = []
         resumed_processes = []
         
-        if self.manifest_dir.exists():
-            for manifest_file in self.manifest_dir.glob("*.json"):
-                with open(manifest_file, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                    
-                if data.get("incident_id") == incident_id and data.get("status") == "QUARANTINED":
-                    q_path = Path(data["quarantine_path"])
-                    orig_path = Path(data["original_path"])
-                    
-                    if q_path.exists():
-                        orig_path.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.move(str(q_path), str(orig_path))
+        target_path_obj = Path(target_identifier)
+        if target_path_obj.exists() and target_path_obj.suffix == ".json":
+            manifest_files = [target_path_obj]
+        else:
+            manifest_files = list(self.manifest_dir.glob("*.json")) if self.manifest_dir.exists() else []
+
+        for manifest_file in manifest_files:
+            with open(manifest_file, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                
+            matches_incident = (data.get("incident_id") == target_identifier)
+            matches_manifest = (str(manifest_file.resolve()) == str(target_path_obj.resolve()))
+            
+            if (matches_incident or matches_manifest) and data.get("status") == "QUARANTINED":
+                q_path = Path(data["quarantine_path"])
+                orig_path = Path(data["original_path"])
+                
+                if q_path.exists():
+                    if orig_path.exists():
+                        backup_existing = orig_path.with_suffix(orig_path.suffix + ".bak")
+                        shutil.move(str(orig_path), str(backup_existing))
                         
-                        restored_hash = calculate_sha256(orig_path)
-                        if restored_hash != data["sha256"]:
-                            raise ResponseError(f"Hash verification failed restoring {orig_path}!")
-                            
-                        data["status"] = "RESTORED"
-                        with open(manifest_file, "w", encoding="utf-8") as mf:
-                            json.dump(data, mf, indent=2)
-                        restored_files.append(str(orig_path))
+                    orig_path.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(q_path), str(orig_path))
+                    
+                    restored_hash = calculate_sha256(orig_path)
+                    if restored_hash != data["sha256"]:
+                        raise ResponseError(f"Hash verification failed restoring {orig_path}!")
+                        
+                    data["status"] = "RESTORED"
+                    with open(manifest_file, "w", encoding="utf-8") as mf:
+                        json.dump(data, mf, indent=2)
+                    restored_files.append(str(orig_path))
 
         if self.registry_path.exists():
             with open(self.registry_path, "r", encoding="utf-8") as f:
@@ -223,7 +229,7 @@ class ResponseEngine:
 
             pids_to_remove = []
             for pid_str, record in registry.items():
-                if record.get("incident_id") == incident_id:
+                if record.get("incident_id") == target_identifier or target_identifier in str(self.manifest_dir):
                     pid = int(pid_str)
                     try:
                         proc = psutil.Process(pid)
@@ -241,7 +247,7 @@ class ResponseEngine:
                 json.dump(registry, f, indent=2)
 
         return {
-            "incident_id": incident_id,
+            "incident_id": target_identifier,
             "restored_files": restored_files,
             "resumed_processes": resumed_processes,
             "status": "RELEASED"
