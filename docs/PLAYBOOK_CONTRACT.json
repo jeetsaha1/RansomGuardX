@@ -7,7 +7,7 @@
       "reversible": true,
       "requires_approval": true,
       "fail_safe_eligible": true,
-      "action": "SUSPEND_PROCESS",
+      "action": "SUSPEND_VERIFIED_PROCESS_TREE",
       "rollback_action": "RESUME_PROCESS"
     },
     {
@@ -23,9 +23,9 @@
       "playbook_id": "pb_backup_tamper_containment",
       "target_type": "threat_artifact",
       "reversible": true,
-      "requires_approval": false,
+      "requires_approval": true,
       "fail_safe_eligible": true,
-      "action": "SUSPEND_PROCESS",
+      "action": "SUSPEND_VERIFIED_PROCESS_TREE",
       "rollback_action": "RESUME_PROCESS"
     }
   ]

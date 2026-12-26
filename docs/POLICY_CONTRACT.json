@@ -15,12 +15,6 @@
     "required_severity": "Critical",
     "min_independent_evidence_families": 2,
     "required_attribution_class": "DIRECT_OS",
-    "permitted_fail_safe_action": "SUSPEND_VERIFIED_PROCESS_TREE",
-    "forbidden_fail_safe_actions": [
-      "TERMINATE_PROCESS",
-      "QUARANTINE_VICTIM_FILES",
-      "ISOLATE_NETWORK",
-      "DELETE_FILE"
-    ]
+    "permitted_fail_safe_action": "SUSPEND_VERIFIED_PROCESS_TREE"
   }
 }
