@@ -13,8 +13,15 @@ from src.common.db import Database
 from src.common.event_schema import CanonicalEvent
 from src.runtime.attribution import ProcessAttributor, WindowsETWTelemetryAdapter
 from src.runtime.coverage import build_coverage_inventory
+from src.runtime.evasion_detectors import (
+    InjectionDetector,
+    LongWindowEvasionDetector,
+    VerifiedCanaryAllowlist,
+)
 from src.runtime.event_queue import PriorityEventQueue
+from src.runtime.evidence_graph import EvidenceGraphBuilder
 from src.runtime.honeypots import HoneypotManager
+from src.runtime.process_profiles import ProcessProfileTracker
 from src.runtime.risk_engine import RiskEngine
 
 
@@ -45,7 +52,7 @@ def calculate_live_risk(
 
 
 class LiveCollector:
-    """Watchdog fallback + OS telemetry live channel emitting CanonicalEvent v1 records."""
+    """Watchdog fallback + OS telemetry live channel with Phase 2 AI-EDR intelligence."""
 
     _MAGIC: dict[str, tuple[bytes, ...]] = {
         ".zip": (b"PK\x03\x04", b"PK\x05\x06"),
@@ -126,11 +133,43 @@ class LiveCollector:
         # Phase 1 hardened honeypot manager (P-05)
         self.honeypots = HoneypotManager()
 
+        # Phase 2 AI-EDR intelligence components (profiles, evasion, evidence graph)
+        self.process_profiles = ProcessProfileTracker(
+            max_profiles=int(live_cfg.get("max_process_profiles", 256)),
+            max_files_per_profile=int(live_cfg.get("max_files_per_profile", 2048)),
+            recent_window_s=float(live_cfg.get("profile_recent_window_s", 60.0)),
+        )
+        self.injection_detector = InjectionDetector(
+            on_injection_detected=self._on_injection_detected,
+            max_alerts=int(live_cfg.get("max_evasion_alerts", 512)),
+        )
+        self.canary_allowlist = VerifiedCanaryAllowlist(
+            injection_detector=self.injection_detector
+        )
+        self.long_window = LongWindowEvasionDetector(
+            window_s=float(live_cfg.get("long_window_s", 14400.0)),
+            process_unique_file_threshold=int(live_cfg.get("long_window_process_files", 25)),
+            directory_unique_file_threshold=int(live_cfg.get("long_window_directory_files", 30)),
+            user_unique_file_threshold=int(live_cfg.get("long_window_user_files", 40)),
+            min_directory_spread=int(live_cfg.get("long_window_min_dirs", 2)),
+            min_corroborating_signals=int(live_cfg.get("long_window_min_corroborators", 3)),
+            watch_roots=tuple(str(p) for p in self.paths),
+            max_alerts=int(live_cfg.get("max_evasion_alerts", 512)),
+        )
+        self.evidence_graph = EvidenceGraphBuilder(
+            max_nodes=int(live_cfg.get("evidence_graph_max_nodes", 2048)),
+            max_edges=int(live_cfg.get("evidence_graph_max_edges", 4096)),
+            max_timeline=int(live_cfg.get("evidence_graph_max_timeline", 2048)),
+        )
+
         self._events: dict[str, int] = defaultdict(int)
         self._folder_events: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
         self._modified: list[Path] = []
         self._seen_extensions: set[str] = set()
         self._honeypots: set[str] = set()
+        self._last_file_entropy: dict[str, float] = {}
+        self._pending_evasion_alerts: list[dict[str, Any]] = []
+        self._allowlisted_canary_hits: int = 0
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -154,6 +193,134 @@ class LiveCollector:
     def _key(path: str | Path) -> str:
         return os.path.normcase(os.path.abspath(os.fspath(path)))
 
+    def _on_injection_detected(self, process_instance_id: str) -> None:
+        marker = getattr(self.attributor, "mark_injection_suspected", None)
+        if callable(marker):
+            marker(process_instance_id)
+
+    @staticmethod
+    def _parse_instance_proc(
+        process_instance_id: str, name: str = ""
+    ) -> dict[str, Any]:
+        pid = 0
+        create_time = 0.0
+        if ":" in process_instance_id:
+            parts = process_instance_id.split(":", 1)
+            try:
+                pid = int(parts[0])
+                create_time = float(parts[1])
+            except ValueError:
+                pass
+        return {
+            "pid": pid,
+            "create_time": create_time,
+            "process_instance_id": process_instance_id,
+            "name": name or process_instance_id,
+        }
+
+    def _record_injection_alert(
+        self, alert_dict: dict[str, Any], process_name: str = ""
+    ) -> dict[str, Any]:
+        with self._lock:
+            self._pending_evasion_alerts.append(alert_dict)
+
+        proc_id = str(alert_dict.get("entity_id") or "")
+        proc_meta = self._parse_instance_proc(proc_id, name=process_name) if proc_id else None
+        ev = CanonicalEvent(
+            event_type="process_activity",
+            source_adapter="injection_detector",
+            endpoint_id=self.endpoint_id,
+            host_id=self.host_id,
+            event_time=float(alert_dict.get("detected_ts") or time.time()),
+            ingestion_time=time.time(),
+            user_id=self.user_id,
+            source_confidence=0.9,
+            collector_health=self._current_health_label(),
+            sequence_id=self._next_sequence_id(),
+            priority_class="P0",
+            attribution_class="INJECTION_SUSPECTED",
+            attribution_confidence=0.85,
+            coverage_scope="host_process_telemetry",
+            process=proc_meta,
+            provenance={
+                "evasion_alert": alert_dict,
+                "can_authorize_containment": False,
+            },
+        )
+        self.queue.push(ev)
+        self.evidence_graph.ingest_evasion_alert(
+            alert_dict,
+            incident_id=self._active_incident_id(),
+            host_id=self.host_id,
+        )
+        return alert_dict
+
+    def report_module_load(
+        self,
+        process_instance_id: str,
+        module_path: str,
+        *,
+        signed: bool = False,
+        expected_signer: str | None = None,
+        actual_signer: str | None = None,
+        process_name: str = "",
+        ts: float | None = None,
+    ) -> dict[str, Any] | None:
+        """Inspect a module load for trusted-process injection (RGX-E2)."""
+        alert = self.injection_detector.inspect_module_load(
+            process_instance_id,
+            module_path,
+            signed=signed,
+            expected_signer=expected_signer,
+            actual_signer=actual_signer,
+            ts=ts,
+        )
+        if alert is None:
+            return None
+        return self._record_injection_alert(alert.to_dict(), process_name=process_name)
+
+    def report_remote_thread(
+        self,
+        target_process_instance_id: str,
+        source_process_instance_id: str,
+        *,
+        source_name: str = "",
+        target_name: str = "",
+        ts: float | None = None,
+    ) -> dict[str, Any] | None:
+        """Inspect a cross-process remote thread creation signal (RGX-E2)."""
+        alert = self.injection_detector.inspect_remote_thread(
+            target_process_instance_id,
+            source_process_instance_id,
+            source_name=source_name,
+            target_name=target_name,
+            ts=ts,
+        )
+        if alert is None:
+            return None
+        return self._record_injection_alert(alert.to_dict(), process_name=target_name)
+
+    def report_parent_child(
+        self,
+        process_instance_id: str,
+        child_name: str,
+        parent_name: str,
+        *,
+        parent_instance_id: str | None = None,
+        ts: float | None = None,
+    ) -> dict[str, Any] | None:
+        """Inspect a parent -> child spawn chain for anomalous abuse (RGX-E2)."""
+        alert = self.injection_detector.inspect_parent_child(
+            process_instance_id,
+            child_name,
+            parent_name,
+            parent_instance_id=parent_instance_id,
+            ts=ts,
+        )
+        if alert is None:
+            return None
+        return self._record_injection_alert(alert.to_dict(), process_name=child_name)
+
     def coverage_inventory(self) -> dict[str, Any]:
         """Compute and cache the endpoint monitored vs. unmonitored coverage inventory (RGX-T4)."""
         live_cfg = self.cfg.get("live", {})
@@ -165,6 +332,26 @@ class LiveCollector:
         )
         self._last_coverage_inventory = inventory
         return inventory
+
+    def investigation_snapshot(
+        self, incident_id: int | str | None = None
+    ) -> dict[str, Any]:
+        """Return Phase 2 AI-EDR investigation payload and table-ready records."""
+        target_inc = self._active_incident_id() if incident_id is None else incident_id
+        return {
+            "incident_id": target_inc,
+            "evidence_graph": self.evidence_graph.snapshot(incident_id=target_inc),
+            "process_profiles": self.process_profiles.summary(),
+            "injection": {
+                **self.injection_detector.status(),
+                "alerts": self.injection_detector.alerts(),
+            },
+            "long_window": self.long_window.summary(),
+            "canary_allowlist_touches": self.canary_allowlist.recorded_touches(),
+            "table_records": self.evidence_graph.export_table_records(
+                incident_id=target_inc
+            ),
+        }
 
     def start_observer(self) -> None:
         if self._observer is not None:
@@ -267,21 +454,32 @@ class LiveCollector:
             "queue": queue_metrics,
             "attribution": self.attributor.coverage_report(),
             "honeypots": self.honeypots.status(),
+            "allowlisted_canary_hits": self._allowlisted_canary_hits,
         }
-    
+
     def status(self) -> dict[str, Any]:
         running = self._thread is not None and self._thread.is_alive()
         inventory = self._last_coverage_inventory or self.coverage_inventory()
+        active_inc = self._active_incident_id()
         return {
             "status": "running" if running else "stopped",
             "watch_paths": [str(path) for path in self.paths],
             "top_processes": self.last_process_rates,
-            "incident_id": self._active_incident_id(),
+            "incident_id": active_inc,
             "health": self.health(),
             "queue": self.queue.metrics(),
             "attribution_coverage": self.attributor.coverage_report(),
             "honeypots": self.honeypots.status(),
             "coverage_inventory": inventory,
+            "process_profiles": self.process_profiles.summary(),
+            "evasion_detectors": {
+                "injection": self.injection_detector.status(),
+                "long_window": self.long_window.summary(),
+                "allowlisted_canary_hits": self._allowlisted_canary_hits,
+            },
+            "evidence_graph_summary": self.evidence_graph.snapshot(
+                incident_id=active_inc
+            )["summary"],
         }
 
     def _active_incident_id(self) -> int | None:
@@ -351,6 +549,28 @@ class LiveCollector:
             return "DEGRADED"
         return "HEALTHY"
 
+    def _resolve_attribution_fields(
+        self, attribution: Any
+    ) -> tuple[str, bool, str, dict[str, Any] | None]:
+        proc_dict = attribution.process.to_dict() if attribution.process else None
+        attr_class = attribution.attribution_class
+        can_authorize = attribution.can_authorize_containment
+        display_label = attribution.display_label
+
+        if (
+            attribution.process is not None
+            and self.injection_detector.is_injection_suspected(
+                attribution.process.process_instance_id
+            )
+        ):
+            attr_class = "INJECTION_SUSPECTED"
+            can_authorize = False
+            display_label = (
+                f"INJECTION_SUSPECTED ({attribution.process.name} #{attribution.process.pid})"
+            )
+
+        return attr_class, can_authorize, display_label, proc_dict
+
     def _record(self, name: str, path: str, old_path: str | None = None) -> None:
         now = time.time()
         key = self._key(path)
@@ -363,6 +583,16 @@ class LiveCollector:
 
         # Attribute outside self._lock so OS lookups do not block watchdog ingestion.
         attribution = self.attributor.attribute_file_event(path, event_time=now)
+        attr_class, can_authorize, display_label, proc_dict = (
+            self._resolve_attribution_fields(attribution)
+        )
+
+        canary_allowlisted = False
+        canary_allowlist_label: str | None = None
+        if is_honeypot:
+            canary_allowlisted, canary_allowlist_label = (
+                self.canary_allowlist.check_canary_touch(proc_dict, path, ts=now)
+            )
 
         with self._lock:
             self._events_received += 1
@@ -381,14 +611,21 @@ class LiveCollector:
                     self._events["new_extensions"] += 1
                     self._folder_events[folder]["new_extensions"] += 1
                     self._seen_extensions.add(new_ext)
-            if is_honeypot:
+            if is_honeypot and not canary_allowlisted:
                 self._events["honeypot"] += 1
                 self._folder_events[folder]["honeypot"] += 1
+            elif is_honeypot and canary_allowlisted:
+                self._allowlisted_canary_hits += 1
             self._seq_id += 1
             seq_id = self._seq_id
 
-        event_type = "honeypot_touched" if is_honeypot else self._EVENT_TYPE_MAP.get(name, "file_modified")
-        priority_class = "P0" if is_honeypot else "P1"
+        if is_honeypot and not canary_allowlisted:
+            event_type = "honeypot_touched"
+            priority_class = "P0"
+        else:
+            event_type = self._EVENT_TYPE_MAP.get(name, "file_modified")
+            priority_class = "P1"
+
         source_adapter = (
             self.os_adapter.adapter_name
             if attribution.source == self.os_adapter.adapter_name
@@ -415,17 +652,19 @@ class LiveCollector:
             collector_health=self._current_health_label(),
             sequence_id=seq_id,
             priority_class=priority_class,
-            attribution_class=attribution.attribution_class,
+            attribution_class=attr_class,
             attribution_confidence=attribution.confidence,
             coverage_scope="configured_watch_paths",
             file=file_meta,
-            process=attribution.process.to_dict() if attribution.process else None,
+            process=proc_dict,
             provenance={
                 "watchdog_event": name,
                 "attribution_source": attribution.source,
                 "attribution_reason": attribution.reason,
-                "can_authorize_containment": attribution.can_authorize_containment,
-                "display_label": attribution.display_label,
+                "can_authorize_containment": can_authorize,
+                "display_label": display_label,
+                "canary_allowlisted": canary_allowlisted,
+                "canary_allowlist_label": canary_allowlist_label,
             },
         )
         self.queue.push(canonical)
@@ -442,6 +681,9 @@ class LiveCollector:
             folders[folder]["honeypot"] += 1
 
             attribution = self.attributor.attribute_file_event(canary_path, event_time=ts)
+            attr_class, can_authorize, display_label, proc_dict = (
+                self._resolve_attribution_fields(attribution)
+            )
             canary_event = CanonicalEvent(
                 event_type="honeypot_touched",
                 source_adapter="honeypot_integrity_monitor",
@@ -454,7 +696,7 @@ class LiveCollector:
                 collector_health=self._current_health_label(),
                 sequence_id=self._next_sequence_id(),
                 priority_class="P0",
-                attribution_class=attribution.attribution_class,
+                attribution_class=attr_class,
                 attribution_confidence=attribution.confidence,
                 coverage_scope="configured_watch_paths",
                 file={
@@ -465,11 +707,12 @@ class LiveCollector:
                     "expected_sha256": finding.get("expected_sha256"),
                     "actual_sha256": finding.get("actual_sha256"),
                 },
-                process=attribution.process.to_dict() if attribution.process else None,
+                process=proc_dict,
                 provenance={
                     "integrity_finding": finding,
                     "attribution_source": attribution.source,
-                    "can_authorize_containment": attribution.can_authorize_containment,
+                    "can_authorize_containment": can_authorize,
+                    "display_label": display_label,
                 },
             )
             self.queue.push(canary_event)
@@ -494,6 +737,8 @@ class LiveCollector:
             folders = {name: dict(values) for name, values in self._folder_events.items()}
             self._events_dropped += max(0, len(self._modified) - inspect_limit)
             modified = self._modified[:inspect_limit]
+            window_evasion_alerts = list(self._pending_evasion_alerts)
+            self._pending_evasion_alerts.clear()
             self._events.clear()
             self._folder_events.clear()
             self._modified.clear()
@@ -535,13 +780,42 @@ class LiveCollector:
 
         current = self._write_bytes()
         write_mb = (max(0.0, current - previous_bytes) / 1_000_000.0) / elapsed
-        encrypted_flags = [self._looks_encrypted(path) for path in modified]
+
+        # Bounded entropy sampling with real before/after tracking (Section 5.4).
+        encrypted_flags: list[int] = []
+        inspected_entropy: dict[str, tuple[bool, float | None, float | None]] = {}
+        for path in modified:
+            flagged, ent_before, ent_after = self._inspect_file_entropy(path)
+            encrypted_flags.append(flagged)
+            inspected_entropy[self._key(path)] = (bool(flagged), ent_before, ent_after)
+
         encrypted = sum(encrypted_flags)
         events["encrypted_looking"] = encrypted
         for path, is_encrypted in zip(modified, encrypted_flags):
             if is_encrypted:
                 folders.setdefault(str(path.parent), {}).setdefault("encrypted_looking", 0)
                 folders[str(path.parent)]["encrypted_looking"] += 1
+
+        # Phase 2 behavioural profiling & long-window evasion correlation.
+        for ev in drained_events:
+            file_path = (ev.file or {}).get("path") if isinstance(ev.file, dict) else None
+            enc_flag = False
+            ent_before = None
+            ent_after = None
+            if file_path:
+                inspected = inspected_entropy.get(self._key(file_path))
+                if inspected is not None:
+                    enc_flag, ent_before, ent_after = inspected
+
+            self.process_profiles.ingest_event(
+                ev,
+                entropy_before=ent_before,
+                entropy_after=ent_after,
+                encrypted_looking=enc_flag if file_path else None,
+            )
+            lw_alerts = self.long_window.ingest_event(ev, encrypted_looking=enc_flag)
+            if lw_alerts:
+                window_evasion_alerts.extend(lw_alerts)
 
         honeypot_touched = events.get("honeypot", 0) > 0
         mod_rate = events.get("modified", 0) / elapsed
@@ -569,6 +843,21 @@ class LiveCollector:
             features_available=False,
             feature_status=feature_status,
         )
+        if persist:
+            self._sync_incident(result)
+        active_inc = self._active_incident_id()
+
+        # Phase 2 evidence graph & incident timeline correlation.
+        for ev in drained_events:
+            self.evidence_graph.ingest_event(ev, incident_id=active_inc)
+        for alert_dict in window_evasion_alerts:
+            if alert_dict.get("detector") != "injection_detector":
+                self.evidence_graph.ingest_evasion_alert(
+                    alert_dict,
+                    incident_id=active_inc,
+                    host_id=self.host_id,
+                )
+
         health_snapshot = self.health()
         result.update({
             "source": "LIVE",
@@ -580,6 +869,12 @@ class LiveCollector:
             "overflow_summaries": overflow_summaries,
             "attribution_coverage": health_snapshot["attribution"],
             "honeypot_integrity_findings": tamper_findings,
+            "process_profiles": self.process_profiles.top_profiles(limit=5, now=ts),
+            "evasion_alerts": window_evasion_alerts,
+            "long_window_summary": self.long_window.summary(),
+            "evidence_graph_summary": self.evidence_graph.snapshot(
+                incident_id=active_inc
+            )["summary"],
             "signals": {
                 "files_modified_per_s": mod_rate,
                 "files_renamed_per_s": ren_rate,
@@ -594,7 +889,6 @@ class LiveCollector:
         self.last_process_rates = result["top_processes"]
         if persist:
             self.db.add_window(result)
-            self._sync_incident(result)
             for folder, values in folders.items():
                 folder_risk = calculate_live_risk(
                     values.get("modified", 0) / elapsed,
@@ -612,15 +906,17 @@ class LiveCollector:
         while not self._stop.wait(1.0):
             _, previous = self.step_window(previous)
 
-    def _looks_encrypted(self, path: Path) -> int:
+    def _inspect_file_entropy(
+        self, path: Path
+    ) -> tuple[int, float | None, float | None]:
         try:
             with path.open("rb") as fh:
                 data = fh.read(self._sample_bytes)
         except (OSError, ValueError):
             self._read_errors += 1
-            return 0
+            return 0, None, None
         if not data:
-            return 0
+            return 0, None, None
         counts = Counter(data)
         entropy = -sum(
             (count / len(data)) * math.log2(count / len(data))
@@ -629,10 +925,21 @@ class LiveCollector:
         suffix = path.suffix.lower()
         expected = self._MAGIC.get(suffix)
         magic_mismatch = bool(expected and not any(data.startswith(magic) for magic in expected))
-        return int(
+        flagged = int(
             entropy >= float(self.cfg["features"].get("hi_entropy_threshold", 7.0))
             and (expected is None or magic_mismatch)
         )
+        norm_key = self._key(path)
+        with self._lock:
+            prev_entropy = self._last_file_entropy.get(norm_key)
+            if len(self._last_file_entropy) >= 4096 and norm_key not in self._last_file_entropy:
+                self._last_file_entropy.pop(next(iter(self._last_file_entropy)))
+            self._last_file_entropy[norm_key] = entropy
+        return flagged, prev_entropy, entropy
+
+    def _looks_encrypted(self, path: Path) -> int:
+        flagged, _, _ = self._inspect_file_entropy(path)
+        return flagged
 
     def _process_write_rates(self, elapsed: float = 1.0) -> list[dict[str, Any]]:
         return self.attributor.sample_process_writers(elapsed=elapsed, top_n=5)
