@@ -222,7 +222,7 @@ class BackendTests(unittest.TestCase):
             db = Database(Path(directory) / "step.db")
             collector = LiveCollector(cfg, db, RiskEngine(cfg, self.models))
             collector._create_honeypots(watch_dir)
-            honeypot = watch_dir / "~budget_2024_0.xlsx"
+            honeypot = collector.honeypots.records()[0].path
             high_entropy = watch_dir / "enc.bin"
             high_entropy.write_bytes(bytes(range(256)) * 256)
             collector._record("modified", str(high_entropy))
@@ -239,16 +239,22 @@ class BackendTests(unittest.TestCase):
             live_watch = Path(directory) / "live_watch"
 
             def simulate_activity() -> None:
-                decoy = live_watch / "~budget_2024_0.xlsx"
                 deadline = time.time() + 10.0
-                while not decoy.exists() and time.time() < deadline:
-                    time.sleep(0.05)
+                decoy: Path | None = None
+                while decoy is None and time.time() < deadline:
+                    if live_watch.exists():
+                        decoy = next((p for p in live_watch.iterdir() if p.is_file()), None)
+                    if decoy is None:
+                        time.sleep(0.05)
+                if decoy is None:
+                    return
                 time.sleep(0.3)
                 payload = live_watch / "payload.bin"
                 payload.write_bytes(bytes(range(256)) * 256)
                 time.sleep(0.05)
                 payload.write_bytes(bytes(range(256)) * 256)
                 decoy.write_bytes(b"touched" * 64)
+            
 
             worker = threading.Thread(target=simulate_activity, daemon=True)
             worker.start()
