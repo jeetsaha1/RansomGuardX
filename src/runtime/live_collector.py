@@ -21,6 +21,10 @@ from src.runtime.evasion_detectors import (
 from src.runtime.event_queue import PriorityEventQueue
 from src.runtime.evidence_graph import EvidenceGraphBuilder
 from src.runtime.honeypots import HoneypotManager
+from src.runtime.process_identity_service import (
+    ProcessIdentityService,
+    ProcessIdentityToken,
+)
 from src.runtime.process_profiles import ProcessProfileTracker
 from src.runtime.risk_engine import RiskEngine
 
@@ -52,7 +56,7 @@ def calculate_live_risk(
 
 
 class LiveCollector:
-    """Watchdog fallback + OS telemetry live channel with Phase 2 AI-EDR intelligence."""
+    """Watchdog fallback + OS telemetry live channel with Phase 2/3 intelligence & identity services."""
 
     _MAGIC: dict[str, tuple[bytes, ...]] = {
         ".zip": (b"PK\x03\x04", b"PK\x05\x06"),
@@ -160,6 +164,16 @@ class LiveCollector:
             max_nodes=int(live_cfg.get("evidence_graph_max_nodes", 2048)),
             max_edges=int(live_cfg.get("evidence_graph_max_edges", 4096)),
             max_timeline=int(live_cfg.get("evidence_graph_max_timeline", 2048)),
+        )
+
+        # Phase 3 verified process-identity service for Member 3 containment/recovery (P-11, RGX-R1, RGX-R2)
+        protected_pids = {int(p) for p in live_cfg.get("protected_pids", ())}
+        protected_exe_paths = {str(p) for p in live_cfg.get("protected_exe_paths", ())}
+        self.identity_service = ProcessIdentityService(
+            psutil_module=self.psutil,
+            injection_detector=self.injection_detector,
+            protected_pids=protected_pids or None,
+            protected_exe_paths=protected_exe_paths or None,
         )
 
         self._events: dict[str, int] = defaultdict(int)
@@ -321,6 +335,84 @@ class LiveCollector:
             return None
         return self._record_injection_alert(alert.to_dict(), process_name=child_name)
 
+    def verify_containment_target(
+        self,
+        process_instance_id: str,
+        *,
+        action: str = "suspend",
+        expected_exe: str | None = None,
+        expected_sha256: str | None = None,
+        expected_signer: str | None = None,
+        attribution_class: str | None = None,
+    ) -> dict[str, Any]:
+        """Server-resolved pre-containment verification for Member 3 (P-11, RGX-R1, RGX-R2)."""
+        profile = self.process_profiles.get_profile(process_instance_id)
+        if profile is None:
+            return {
+                "verified": False,
+                "status": "UNOBSERVED_TARGET",
+                "reason": f"process_instance_id {process_instance_id} not observed in collector telemetry",
+                "action": str(action or "suspend").strip().lower(),
+                "attribution_class": str(attribution_class or "UNKNOWN").strip().upper(),
+                "is_protected": False,
+                "is_allowlisted": False,
+                "allowlist_label": None,
+                "injection_suspected": False,
+                "can_authorize_fail_safe": False,
+                "can_authorize_approved_containment": False,
+                "live_identity": None,
+                "token": None,
+                "verified_ts": time.time(),
+            }
+
+        result = self.identity_service.verify_process_for_containment(
+            pid=int(profile["pid"]),
+            expected_create_time=float(profile["create_time"]),
+            expected_exe=expected_exe if expected_exe is not None else profile.get("exe"),
+            expected_sha256=expected_sha256 if expected_sha256 is not None else profile.get("sha256"),
+            expected_signer=expected_signer if expected_signer is not None else profile.get("signer"),
+            attribution_class=attribution_class or str(profile.get("primary_attribution_class") or "UNKNOWN"),
+            action=action,
+        )
+        return result.to_dict()
+
+    def verify_release_token(
+        self, token: ProcessIdentityToken | dict[str, Any]
+    ) -> dict[str, Any]:
+        """Verify a persisted ProcessIdentityToken before resuming a suspended process (P-11)."""
+        return self.identity_service.verify_token_for_release(token).to_dict()
+
+    def resolve_containment_tree(
+        self, process_instance_id: str, *, max_descendants: int = 32
+    ) -> dict[str, Any]:
+        """Resolve a verified process and non-protected descendants from observed telemetry."""
+        profile = self.process_profiles.get_profile(process_instance_id)
+        if profile is None:
+            return {
+                "verified": False,
+                "reason": f"process_instance_id {process_instance_id} not observed in collector telemetry",
+                "targets": [],
+                "skipped_protected": [],
+            }
+        return self.identity_service.resolve_verified_process_tree(
+            pid=int(profile["pid"]),
+            expected_create_time=float(profile["create_time"]),
+            max_descendants=max_descendants,
+        )
+
+    def capture_target_volatile_evidence(
+        self, process_instance_id: str
+    ) -> dict[str, Any] | None:
+        """Capture bounded volatile evidence for a collector-observed process before containment (RGX-R2)."""
+        profile = self.process_profiles.get_profile(process_instance_id)
+        if profile is None:
+            return None
+        snapshot = self.identity_service.capture_volatile_evidence(
+            pid=int(profile["pid"]),
+            expected_create_time=float(profile["create_time"]),
+        )
+        return snapshot.to_dict() if snapshot is not None else None
+
     def coverage_inventory(self) -> dict[str, Any]:
         """Compute and cache the endpoint monitored vs. unmonitored coverage inventory (RGX-T4)."""
         live_cfg = self.cfg.get("live", {})
@@ -336,7 +428,7 @@ class LiveCollector:
     def investigation_snapshot(
         self, incident_id: int | str | None = None
     ) -> dict[str, Any]:
-        """Return Phase 2 AI-EDR investigation payload and table-ready records."""
+        """Return Phase 2/3 AI-EDR investigation payload and table-ready records."""
         target_inc = self._active_incident_id() if incident_id is None else incident_id
         return {
             "incident_id": target_inc,
@@ -348,6 +440,7 @@ class LiveCollector:
             },
             "long_window": self.long_window.summary(),
             "canary_allowlist_touches": self.canary_allowlist.recorded_touches(),
+            "process_identity_service": self.identity_service.status(),
             "table_records": self.evidence_graph.export_table_records(
                 incident_id=target_inc
             ),
@@ -480,6 +573,7 @@ class LiveCollector:
             "evidence_graph_summary": self.evidence_graph.snapshot(
                 incident_id=active_inc
             )["summary"],
+            "process_identity_service": self.identity_service.status(),
         }
 
     def _active_incident_id(self) -> int | None:
