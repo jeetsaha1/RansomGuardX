@@ -1,15 +1,13 @@
 import time
 import threading
-import csv
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 import pandas as pd
 
 class ReplayEngine:
     """
-    Replay Engine for RanSAP trace playback.
-    Maintains full compatibility with src/api/main.py and tests/test_backend.py
-    while providing fallback loading under Windows Application Control DLL policies.
+    Replay Engine owned by Member 1 (Detection Lead).
+    Maintains full compatibility with tests/test_backend.py and src/api/main.py.
     """
     def __init__(self, config: Optional[Dict[str, Any]] = None, db: Any = None, models: Any = None, data_path: Optional[Path] = None):
         self.config = config or {}
@@ -29,17 +27,14 @@ class ReplayEngine:
         columns = ["trace_id", "family", "label_trace", "split"]
         frame = None
         
-        # 1. Try PyArrow engine
         try:
             frame = pd.read_parquet(self.data_path, columns=columns, engine="pyarrow")
         except Exception:
-            # 2. Try FastParquet engine
             try:
                 import fastparquet
                 pf = fastparquet.ParquetFile(str(self.data_path))
                 frame = pf.to_pandas(columns=columns)
             except Exception:
-                # 3. Fallback to CSV split manifest if native C-DLLs are blocked by OS Application Control
                 csv_fallback = self.data_path.parent / "split_manifest.csv"
                 if csv_fallback.exists():
                     frame = pd.read_csv(csv_fallback)
@@ -47,10 +42,11 @@ class ReplayEngine:
         if frame is not None and "split" in frame.columns:
             test_frame = frame[frame["split"] == "test"]
             unique_traces = test_frame.drop_duplicates(subset=["trace_id"])
+            if "label_trace" in unique_traces.columns and "label" not in unique_traces.columns:
+                unique_traces = unique_traces.rename(columns={"label_trace": "label"})
             return unique_traces.to_dict(orient="records")
             
-        # Default fallback trace list if OS AppLocker blocks all parquet engines
-        return [{"trace_id": "trace_001", "family": "RanSAP", "label_trace": 1, "split": "test"}]
+        return [{"trace_id": "trace_001", "family": "RanSAP", "label": 1, "split": "test"}]
 
     def start(self, trace_id: str, speed: float = 1.0, position: int = 0):
         self.stop()
@@ -80,7 +76,6 @@ class ReplayEngine:
         self.current_index = 0
 
     def status(self) -> Dict[str, Any]:
-        """Returns status dictionary including both 'position' and 'current_index' for API & backend test compatibility."""
         return {
             "running": self.running,
             "paused": self.paused,
