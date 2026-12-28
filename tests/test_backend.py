@@ -161,6 +161,182 @@ class BackendTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ModelBundle(tmp_models)
 
+    def test_live_collector_reopens_incident_after_release(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = Database(Path(directory) / "live_reopen.db")
+            collector = LiveCollector(
+                self.cfg, db, RiskEngine(self.cfg, self.models)
+            )
+            # 1. First High/Critical state opens the first incident
+            collector._sync_incident(
+                {"ts": 100.0, "risk": 75.0, "state": "High", "stage": "Unavailable"}
+            )
+            first_id = collector.status()["incident_id"]
+            self.assertIsNotNone(first_id)
+            self.assertEqual(db.incident(first_id)["status"], "OPEN")
+
+            # 2. Escalation while open updates the same incident (no duplicate)
+            collector._sync_incident(
+                {"ts": 101.0, "risk": 92.0, "state": "Critical", "stage": "Unavailable"}
+            )
+            self.assertEqual(collector.status()["incident_id"], first_id)
+            self.assertEqual(db.incident(first_id)["peak_risk"], 92.0)
+            self.assertEqual(len(db.incidents()), 1)
+
+            # 3. Release/close clears the collector's active incident_id
+            db.close_incident(first_id, 102.0, status="CLOSED")
+            self.assertIsNone(collector.status()["incident_id"])
+
+            # 4. Normal traffic after release does not open a new incident
+            collector._sync_incident(
+                {"ts": 103.0, "risk": 10.0, "state": "Normal", "stage": "Unavailable"}
+            )
+            self.assertIsNone(collector.status()["incident_id"])
+            self.assertEqual(len(db.incidents()), 1)
+
+            # 5. A new High/Critical attack after release opens a brand-new incident
+            collector._sync_incident(
+                {"ts": 104.0, "risk": 88.0, "state": "Critical", "stage": "Unavailable"}
+            )
+            second_id = collector.status()["incident_id"]
+            self.assertIsNotNone(second_id)
+            self.assertNotEqual(second_id, first_id)
+            self.assertEqual(db.incident(second_id)["status"], "OPEN")
+            self.assertEqual(len(db.incidents()), 2)
+            self.assertEqual(len(db.active_incidents()), 1)
+    def test_record_baseline_uses_live_collector_pipeline(self):
+        import copy
+        import json
+        import threading
+        from scripts.record_baseline import record
+
+        cfg = copy.deepcopy(self.cfg)
+        cfg["live"]["honeypots_per_folder"] = 1
+
+        with tempfile.TemporaryDirectory() as directory:
+            watch_dir = Path(directory) / "watch"
+            out_dir = Path(directory) / "out"
+            watch_dir.mkdir(parents=True, exist_ok=True)
+
+            # 1. Verify step_window captures encrypted-looking, honeypot, and debounce
+            db = Database(Path(directory) / "step.db")
+            collector = LiveCollector(cfg, db, RiskEngine(cfg, self.models))
+            collector._create_honeypots(watch_dir)
+            honeypot = watch_dir / "~budget_2024_0.xlsx"
+            high_entropy = watch_dir / "enc.bin"
+            high_entropy.write_bytes(bytes(range(256)) * 256)
+            collector._record("modified", str(high_entropy))
+            collector._record("modified", str(honeypot))
+            step_res, _ = collector.step_window(
+                collector._write_bytes(), now=1.0, persist=False
+            )
+            self.assertEqual(step_res["signals"]["encrypted_looking_per_s"], 1)
+            self.assertTrue(step_res["signals"]["honeypot_touched"])
+            self.assertGreaterEqual(step_res["raw"], 85.0)
+            self.assertEqual(step_res["state"], "Normal")  # debounced on single spike
+
+            # 2. Verify record_baseline.py runs end-to-end through LiveCollector
+            live_watch = Path(directory) / "live_watch"
+
+            def simulate_activity() -> None:
+                decoy = live_watch / "~budget_2024_0.xlsx"
+                deadline = time.time() + 10.0
+                while not decoy.exists() and time.time() < deadline:
+                    time.sleep(0.05)
+                time.sleep(0.3)
+                payload = live_watch / "payload.bin"
+                payload.write_bytes(bytes(range(256)) * 256)
+                time.sleep(0.05)
+                payload.write_bytes(bytes(range(256)) * 256)
+                decoy.write_bytes(b"touched" * 64)
+
+            worker = threading.Thread(target=simulate_activity, daemon=True)
+            worker.start()
+            report = record(
+                duration=2.0,
+                watch_paths=[live_watch],
+                output_dir=out_dir,
+                cfg=cfg,
+                interval=0.25,
+            )
+            worker.join(timeout=5)
+
+            self.assertTrue((out_dir / "baseline_summary.json").exists())
+            self.assertGreater(report["windows"], 0)
+            self.assertGreaterEqual(report["encrypted_looking_total"], 1)
+            self.assertGreaterEqual(report["honeypot_hits"], 1)
+            self.assertIn("ema_risk", report["p999"])
+            lines = Path(report["jsonl"]).read_text(encoding="utf-8").splitlines()
+            first_row = json.loads(lines[0])
+            self.assertIn("ema_risk", first_row)
+            self.assertIn("state", first_row)
+    def test_live_collector_health_metrics(self):
+        import copy
+        import threading
+
+        cfg = copy.deepcopy(self.cfg)
+        cfg["live"]["honeypots_per_folder"] = 0
+
+        with tempfile.TemporaryDirectory() as directory:
+            watch_dir = Path(directory) / "watch"
+            watch_dir.mkdir(parents=True, exist_ok=True)
+            cfg["live"]["watch_paths"] = [str(watch_dir)]
+
+            # Create sample files before starting the observer
+            files = []
+            for idx in range(7):
+                path = watch_dir / f"file_{idx}.txt"
+                path.write_text("benign content", encoding="utf-8")
+                files.append(path)
+
+            db = Database(Path(directory) / "health.db")
+            collector = LiveCollector(cfg, db, RiskEngine(cfg, self.models))
+
+            # 1. Before starting: STOPPED
+            self.assertEqual(collector.health()["state"], "STOPPED")
+            self.assertIn("health", collector.status())
+
+            # 2. Observer running with valid watch path: HEALTHY
+            collector.start_observer()
+            try:
+                self.assertEqual(collector.health()["state"], "HEALTHY")
+                self.assertTrue(collector.health()["observer_alive"])
+
+                # 3. More than 5 modified files in one window triggers DEGRADED
+                for path in files:
+                    collector._record("modified", str(path))
+                result, _ = collector.step_window(
+                    collector._write_bytes(), now=10.0, persist=False
+                )
+                health = result["collector_health"]
+                self.assertEqual(health["state"], "DEGRADED")
+                self.assertIn("file_inspection_capped", health["reasons"])
+                self.assertGreaterEqual(health["events_dropped"], 2)
+                self.assertGreaterEqual(health["events_received"], 7)
+                self.assertEqual(health["windows_processed"], 1)
+                self.assertEqual(health["last_window_ts"], 10.0)
+
+                # 4. Unreadable/missing file increments read_errors
+                self.assertEqual(
+                    collector._looks_encrypted(watch_dir / "missing.bin"), 0
+                )
+                self.assertEqual(collector.health()["read_errors"], 1)
+                self.assertIn("file_read_errors", collector.health()["reasons"])
+            finally:
+                collector.stop()
+
+            # 5. Stopped cleanly: STOPPED again
+            self.assertEqual(collector.health()["state"], "STOPPED")
+
+            # 6. Loop thread alive while observer is down: BLIND
+            collector._thread = threading.current_thread()
+            blind = collector.health()
+            self.assertEqual(blind["state"], "BLIND")
+            self.assertIn("observer_not_running", blind["reasons"])
+            collector._thread = None
+
+
+
 
 if __name__ == "__main__":
     unittest.main()
