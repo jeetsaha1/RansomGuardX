@@ -31,6 +31,14 @@ class TestResponseEngine(unittest.TestCase):
         self.assertTrue(test_file.exists())
         self.assertEqual(res["quarantined_files"][0]["status"], "DRY_RUN_PREVIEW")
 
+    def test_live_response_blocked_when_dry_run_true(self):
+        engine = ResponseEngine({"response": {"dry_run": True, "live_response": True}})
+        test_file = self.tmp_path / "test_doc.docx"
+        test_file.write_bytes(b"Victim data")
+        
+        with self.assertRaises(ResponseError):
+            engine.quarantine_files([str(test_file)], incident_id="inc_002", live_response=True)
+
     def test_quarantine_and_verified_release(self):
         cfg = {
             "response": {
@@ -56,3 +64,21 @@ class TestResponseEngine(unittest.TestCase):
         engine = ResponseEngine({"response": {"dry_run": False, "live_response": True}})
         with self.assertRaises(ResponseError):
             engine.suspend_process(os.getpid())
+
+    def test_pid_reuse_refusal(self):
+        engine = ResponseEngine({"response": {"dry_run": False, "live_response": True}})
+        # Seed registry with mismatched creation time for fake PID
+        fake_record = {
+            "pid": 99999,
+            "create_time": 1000.0,
+            "exe_path": "/fake/path",
+            "incident_id": "inc_reuse_test",
+            "suspended_at_utc": "2026-12-27T00:00:00"
+        }
+        engine.registry_path.parent.mkdir(parents=True, exist_ok=True)
+        import json
+        with open(engine.registry_path, "w") as f:
+            json.dump({"99999": fake_record}, f)
+
+        res = engine.release("inc_reuse_test")
+        self.assertNotIn(99999, res["resumed_processes"])

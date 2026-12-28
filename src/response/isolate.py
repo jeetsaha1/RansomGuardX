@@ -88,6 +88,11 @@ class ResponseEngine:
         results = []
         
         active_live = self.live_response if live_response is None else live_response
+        
+        # Working Rule 6 Guard: Raise ResponseError if live action attempted while dry_run is true
+        if active_live and self.dry_run:
+            raise ResponseError("Live response is disabled while response.dry_run is true")
+            
         is_executed_mode = active_live and not self.dry_run
         mode = "EXECUTED" if is_executed_mode else "DRY_RUN"
         
@@ -163,6 +168,10 @@ class ResponseEngine:
             "suspended_at_utc": datetime.now(timezone.utc).isoformat()
         }
 
+        active_live = self.live_response if live_response is None else live_response
+        if active_live and self.dry_run:
+            raise ResponseError("Live response is disabled while response.dry_run is true")
+
         registry = {}
         if self.registry_path.exists():
             with open(self.registry_path, "r", encoding="utf-8") as f:
@@ -170,7 +179,6 @@ class ResponseEngine:
 
         registry[str(pid)] = identity_record
 
-        active_live = self.live_response if live_response is None else live_response
         is_executed_mode = active_live and not self.dry_run
         if is_executed_mode:
             proc.suspend()
@@ -184,7 +192,6 @@ class ResponseEngine:
         return identity_record
 
     def release(self, target_identifier: str) -> Dict[str, Any]:
-        """Supports releasing by manifest_path OR incident_id."""
         self._ensure_directories()
         restored_files = []
         resumed_processes = []
@@ -195,33 +202,39 @@ class ResponseEngine:
         else:
             manifest_files = list(self.manifest_dir.glob("*.json")) if self.manifest_dir.exists() else []
 
+        matched_incident_ids = set()
+
         for manifest_file in manifest_files:
             with open(manifest_file, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 
-            matches_incident = (data.get("incident_id") == target_identifier)
+            inc_id = data.get("incident_id")
+            matches_incident = (inc_id == target_identifier)
             matches_manifest = (str(manifest_file.resolve()) == str(target_path_obj.resolve()))
             
-            if (matches_incident or matches_manifest) and data.get("status") == "QUARANTINED":
-                q_path = Path(data["quarantine_path"])
-                orig_path = Path(data["original_path"])
-                
-                if q_path.exists():
-                    if orig_path.exists():
-                        backup_existing = orig_path.with_suffix(orig_path.suffix + ".bak")
-                        shutil.move(str(orig_path), str(backup_existing))
-                        
-                    orig_path.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.move(str(q_path), str(orig_path))
+            if matches_incident or matches_manifest:
+                if inc_id:
+                    matched_incident_ids.add(inc_id)
+                if data.get("status") == "QUARANTINED":
+                    q_path = Path(data["quarantine_path"])
+                    orig_path = Path(data["original_path"])
                     
-                    restored_hash = calculate_sha256(orig_path)
-                    if restored_hash != data["sha256"]:
-                        raise ResponseError(f"Hash verification failed restoring {orig_path}!")
+                    if q_path.exists():
+                        if orig_path.exists():
+                            backup_existing = orig_path.with_suffix(orig_path.suffix + ".bak")
+                            shutil.move(str(orig_path), str(backup_existing))
+                            
+                        orig_path.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(q_path), str(orig_path))
                         
-                    data["status"] = "RESTORED"
-                    with open(manifest_file, "w", encoding="utf-8") as mf:
-                        json.dump(data, mf, indent=2)
-                    restored_files.append(str(orig_path))
+                        restored_hash = calculate_sha256(orig_path)
+                        if restored_hash != data["sha256"]:
+                            raise ResponseError(f"Hash verification failed restoring {orig_path}!")
+                            
+                        data["status"] = "RESTORED"
+                        with open(manifest_file, "w", encoding="utf-8") as mf:
+                            json.dump(data, mf, indent=2)
+                        restored_files.append(str(orig_path))
 
         if self.registry_path.exists():
             with open(self.registry_path, "r", encoding="utf-8") as f:
@@ -229,7 +242,8 @@ class ResponseEngine:
 
             pids_to_remove = []
             for pid_str, record in registry.items():
-                if record.get("incident_id") == target_identifier or target_identifier in str(self.manifest_dir):
+                record_inc = record.get("incident_id")
+                if record_inc == target_identifier or record_inc in matched_incident_ids:
                     pid = int(pid_str)
                     try:
                         proc = psutil.Process(pid)
