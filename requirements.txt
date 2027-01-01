@@ -5,6 +5,7 @@ scikit-learn==1.6.1
 joblib
 pyyaml
 fastapi
+httpx
 uvicorn[standard]
 streamlit
 plotly
