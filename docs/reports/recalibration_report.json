@@ -1,0 +1,109 @@
+{
+  "unit": "per_bin",
+  "bin_width_s": 1.0,
+  "n_bins": 12207,
+  "benign_hours_evaluated": 1.4583,
+  "threshold_sweep": [
+    {
+      "threshold": 0.5,
+      "tpr": 0.9639,
+      "fpr": 0.0478,
+      "false_positives": 251,
+      "benign_false_bins_per_endpoint_hour": 172.1143,
+      "prior_shift_ppv": {
+        "prevalence_0.01": 0.169196,
+        "prevalence_0.001": 0.019783,
+        "prevalence_0.0001": 0.002012
+      }
+    },
+    {
+      "threshold": 0.6,
+      "tpr": 0.9577,
+      "fpr": 0.0411,
+      "false_positives": 216,
+      "benign_false_bins_per_endpoint_hour": 148.1143,
+      "prior_shift_ppv": {
+        "prevalence_0.01": 0.190372,
+        "prevalence_0.001": 0.022771,
+        "prevalence_0.0001": 0.002323
+      }
+    },
+    {
+      "threshold": 0.7,
+      "tpr": 0.9523,
+      "fpr": 0.0373,
+      "false_positives": 196,
+      "benign_false_bins_per_endpoint_hour": 134.4,
+      "prior_shift_ppv": {
+        "prevalence_0.01": 0.204867,
+        "prevalence_0.001": 0.024897,
+        "prevalence_0.0001": 0.002545
+      }
+    },
+    {
+      "threshold": 0.8,
+      "tpr": 0.9373,
+      "fpr": 0.0257,
+      "false_positives": 135,
+      "benign_false_bins_per_endpoint_hour": 92.5714,
+      "prior_shift_ppv": {
+        "prevalence_0.01": 0.269112,
+        "prevalence_0.001": 0.035204,
+        "prevalence_0.0001": 0.003632
+      }
+    },
+    {
+      "threshold": 0.9,
+      "tpr": 0.9159,
+      "fpr": 0.0171,
+      "false_positives": 90,
+      "benign_false_bins_per_endpoint_hour": 61.7143,
+      "prior_shift_ppv": {
+        "prevalence_0.01": 0.350514,
+        "prevalence_0.001": 0.050767,
+        "prevalence_0.0001": 0.005315
+      }
+    },
+    {
+      "threshold": 0.95,
+      "tpr": 0.8653,
+      "fpr": 0.0078,
+      "false_positives": 41,
+      "benign_false_bins_per_endpoint_hour": 28.1143,
+      "prior_shift_ppv": {
+        "prevalence_0.01": 0.528128,
+        "prevalence_0.001": 0.09984,
+        "prevalence_0.0001": 0.01096
+      }
+    }
+  ],
+  "deployment_profiles": {
+    "prevalence_0.01": {
+      "source_prevalence": 0.5,
+      "target_prevalence": 0.01,
+      "recommended_raw_threshold": 0.95,
+      "expected_tpr_at_rec": 0.8653,
+      "expected_fpr_at_rec": 0.0078,
+      "projected_ppv_at_rec": 0.528128,
+      "adjusted_prob_mean": 0.475674
+    },
+    "prevalence_0.001": {
+      "source_prevalence": 0.5,
+      "target_prevalence": 0.001,
+      "recommended_raw_threshold": 0.95,
+      "expected_tpr_at_rec": 0.8653,
+      "expected_fpr_at_rec": 0.0078,
+      "projected_ppv_at_rec": 0.09984,
+      "adjusted_prob_mean": 0.447015
+    },
+    "prevalence_0.0001": {
+      "source_prevalence": 0.5,
+      "target_prevalence": 0.0001,
+      "recommended_raw_threshold": 0.95,
+      "expected_tpr_at_rec": 0.8653,
+      "expected_fpr_at_rec": 0.0078,
+      "projected_ppv_at_rec": 0.01096,
+      "adjusted_prob_mean": 0.437607
+    }
+  }
+}

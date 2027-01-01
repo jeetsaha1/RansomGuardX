@@ -14,9 +14,17 @@ from src.common.models import ModelBundle
 from src.data.build_bins import trace_to_bins
 from src.data.labels import STAGE_LABEL_RULE, assign_labels, drop_idle_windows
 from src.data.load_ransap import load_trace_pair
-from src.features.feature_builder import FEATURES, FeatureBuilder
+from src.features.feature_builder import FEATURES, SURVIVING_LIVE_FEATURES, FeatureBuilder
+from src.features.fleet_features import FLEET_FEATURES, compute_fleet_features
 from src.runtime.explain import LocalExplainer
+from src.train.benchmark_report import build_benchmark_report
 from src.train.evaluate import run_evaluation
+from src.train.recalibrate import (
+    adjust_prior_odds,
+    evaluate_analyst_feedback,
+    recalibrate_for_deployment,
+)
+from src.train.train_live import train_live_model
 from src.train.train_risk import train_risk_models
 from src.train.train_stage import train_stage_model
 
@@ -176,6 +184,100 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(len(fb_exp["contributions"]), 5)
         for item in fb_exp["contributions"]:
             self.assertAlmostEqual(item["feature_value"], row[item["feature"]])
+
+    def test_train_live_option_a_smoke(self) -> None:
+        rng = np.random.default_rng(7)
+        rows = []
+        for idx in range(6):
+            for is_rw in (0, 1):
+                split = "train" if idx < 4 else ("val" if idx == 4 else "test")
+                for b in range(10):
+                    rows.append({
+                        "trace_id": f"{'rw' if is_rw else 'ben'}_{idx}",
+                        "bin": b,
+                        "split": split,
+                        "risk_label": is_rw,
+                        "n_w_sum": float(300 + b * 10 if is_rw else 3 + rng.integers(0, 4)),
+                        "bytes_w_sum": float(2_000_000 if is_rw else 8192),
+                        "ent_mean_w": float(7.5 if is_rw else 4.0),
+                        "ent_max_w": float(7.9 if is_rw else 5.0),
+                        "hi_ent_frac_w": float(0.95 if is_rw else 0.05),
+                        "d_nw_rate": float(20.0 if is_rw else 0.5),
+                        "d_hi_ent": float(0.2 if is_rw else 0.0),
+                    })
+        df = pd.DataFrame(rows)
+        with tempfile.TemporaryDirectory() as tmp:
+            mdir = Path(tmp) / "live_models"
+            res = train_live_model(df, self.cfg, mdir, n_estimators=20)
+            self.assertTrue((mdir / "live_risk_rf.joblib").exists())
+            self.assertTrue((mdir / "live_meta.json").exists())
+            self.assertTrue((mdir / "live_checksums.sha256").exists())
+            self.assertEqual(res["meta"]["feature_list"], SURVIVING_LIVE_FEATURES)
+            self.assertEqual(res["meta"]["calibration_version"], str(self.cfg["live_risk"]["calibration_version"]))
+
+    def test_recalibration_and_analyst_feedback_eval(self) -> None:
+        probs = np.array([0.05, 0.12, 0.65, 0.72, 0.88, 0.96, 0.98, 0.99])
+        y_true = np.array([0, 0, 0, 1, 1, 1, 1, 1])
+
+        shifted = adjust_prior_odds(probs, source_prevalence=0.5, target_prevalence=0.001)
+        self.assertTrue(np.all(shifted < probs))
+
+        report = recalibrate_for_deployment(probs, y_true)
+        self.assertIn("prevalence_0.001", report["deployment_profiles"])
+        self.assertGreaterEqual(len(report["threshold_sweep"]), 3)
+
+        feedback = [
+            {"reviewer_label": 0, "predicted_prob": 0.65, "recalibrated_prob": 0.20},
+            {"reviewer_label": 1, "predicted_prob": 0.40, "recalibrated_prob": 0.75},
+            {"reviewer_label": 1, "predicted_prob": 0.92, "recalibrated_prob": 0.90},
+        ]
+        fb_res = evaluate_analyst_feedback(feedback, threshold=0.5)
+        self.assertFalse(fb_res["retrained"])
+        self.assertEqual(fb_res["reviewed_false_positives"], 1)
+        self.assertEqual(fb_res["reviewed_missed_detections"], 1)
+        self.assertEqual(fb_res["after_recalibration"]["reviewed_false_positives"], 0)
+        self.assertEqual(fb_res["after_recalibration"]["reviewed_missed_detections"], 0)
+
+    def test_fleet_analytics_features_and_benchmark_report(self) -> None:
+        self.assertEqual(compute_fleet_features([])["active_hosts"], 0.0)
+        fleet = compute_fleet_features([
+            {
+                "host_id": "h1",
+                "ts": 100.0,
+                "risk": 88.0,
+                "state": "Critical",
+                "trajectory": "Rapid",
+                "hi_ent_frac_w": 0.9,
+                "observed_extensions": [".locked"],
+            },
+            {
+                "host_id": "h2",
+                "ts": 130.0,
+                "risk": 72.0,
+                "state": "High",
+                "trajectory": "Increasing",
+                "hi_ent_frac_w": 0.8,
+                "observed_extensions": [".locked"],
+            },
+            {
+                "host_id": "h3",
+                "ts": 135.0,
+                "risk": 5.0,
+                "state": "Normal",
+                "trajectory": "Stable",
+                "hi_ent_frac_w": 0.0,
+            },
+        ])
+        self.assertEqual(list(fleet.keys()), FLEET_FEATURES)
+        self.assertEqual(fleet["active_hosts"], 3.0)
+        self.assertEqual(fleet["elevated_host_count"], 2.0)
+        self.assertEqual(fleet["shared_new_extension_hosts"], 2.0)
+        self.assertAlmostEqual(fleet["propagation_velocity_hosts_per_min"], 4.0)
+        self.assertGreater(fleet["coordinated_outbreak_score"], 50.0)
+
+        bench = build_benchmark_report()
+        self.assertEqual(len(bench["threshold_rows"]), 12)
+        self.assertGreater(bench["model_loading_benchmark"]["eager_load_ms"], 0.0)
 
 
 if __name__ == "__main__":
