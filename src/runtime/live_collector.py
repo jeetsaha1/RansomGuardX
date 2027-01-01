@@ -6,6 +6,7 @@ import os
 import threading
 import time
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,22 @@ def _sat(value: float) -> float:
     return max(0.0, min(1.0, value))
 
 
+DEFAULT_LIVE_WEIGHTS = {
+    "modified": 40.0,
+    "renamed": 25.0,
+    "encrypted_looking": 20.0,
+    "new_extensions": 10.0,
+    "write_mb": 5.0,
+}
+DEFAULT_LIVE_DENOMINATORS = {
+    "modified": 20.0,
+    "renamed": 10.0,
+    "encrypted_looking": 3.0,
+    "new_extensions": 5.0,
+    "write_mb": 200.0,
+}
+
+
 def calculate_live_risk(
     files_modified_per_s: float,
     files_renamed_per_s: float,
@@ -28,15 +45,27 @@ def calculate_live_risk(
     new_extensions_per_s: float,
     write_mb_per_s: float,
     honeypot_touched: bool = False,
+    live_risk_cfg: Mapping[str, Any] | None = None,
 ) -> float:
+    cfg_weights = (live_risk_cfg or {}).get("weights", {})
+    cfg_denoms = (live_risk_cfg or {}).get("denominators", {})
+    floor = float((live_risk_cfg or {}).get("honeypot_floor", 85.0))
+
+    def term(rate: float, key: str) -> float:
+        weight = float(cfg_weights.get(key, DEFAULT_LIVE_WEIGHTS[key]))
+        denom = float(cfg_denoms.get(key, DEFAULT_LIVE_DENOMINATORS[key]))
+        if denom <= 0.0:
+            raise ValueError(f"live_risk denominator for {key!r} must be > 0")
+        return weight * _sat(rate / denom)
+
     risk = (
-        40.0 * _sat(files_modified_per_s / 20.0)
-        + 25.0 * _sat(files_renamed_per_s / 10.0)
-        + 20.0 * _sat(encrypted_looking_per_s / 3.0)
-        + 10.0 * _sat(new_extensions_per_s / 5.0)
-        + 5.0 * _sat(write_mb_per_s / 50.0)
+        term(files_modified_per_s, "modified")
+        + term(files_renamed_per_s, "renamed")
+        + term(encrypted_looking_per_s, "encrypted_looking")
+        + term(new_extensions_per_s, "new_extensions")
+        + term(write_mb_per_s, "write_mb")
     )
-    return min(100.0, max(risk, 85.0) if honeypot_touched else risk)
+    return min(100.0, max(risk, floor) if honeypot_touched else risk)
 
 
 class LiveCollector:
@@ -310,6 +339,7 @@ class LiveCollector:
             ext_rate,
             write_mb,
             honeypot_touched,
+            live_risk_cfg=self.cfg.get("live_risk"),
         )
         features = {name: 0.0 for name in self.engine.models.features}
         feature_status = {name: "Missing" for name in self.engine.models.features}
@@ -352,6 +382,7 @@ class LiveCollector:
                     values.get("new_extensions", 0) / elapsed,
                     write_mb,
                     values.get("honeypot", 0) > 0,
+                    live_risk_cfg=self.cfg.get("live_risk"),
                 )
                 self.db.add_asset(result["ts"], "LIVE", None, folder, folder_risk)
         return result, current

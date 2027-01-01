@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, is_dataclass
 from typing import Any
 
 import numpy as np
@@ -43,6 +44,91 @@ SURVIVING_LIVE_FEATURES: list[str] = [
     "d_nw_rate",
     "d_hi_ent",
 ]
+
+# Honest per-feature live feasibility policy per docs/FEATURE_FEASIBILITY.md (RGX-F1).
+LIVE_FEATURE_POLICY: dict[str, dict[str, str]] = {
+    "n_r_sum": {"watchdog": "Missing", "etw": "Proxy"},
+    "n_w_sum": {"watchdog": "Proxy", "etw": "Direct"},
+    "bytes_w_sum": {"watchdog": "Proxy", "etw": "Proxy"},
+    "w_r_ratio": {"watchdog": "Missing", "etw": "Proxy"},
+    "ent_mean_w": {"watchdog": "Proxy", "etw": "Proxy"},
+    "ent_max_w": {"watchdog": "Proxy", "etw": "Proxy"},
+    "hi_ent_frac_w": {"watchdog": "Proxy", "etw": "Proxy"},
+    "overwrite_mean": {"watchdog": "Missing", "etw": "Proxy"},
+    "uniq_w_sum": {"watchdog": "Missing", "etw": "Missing"},
+    "top_region_mean": {"watchdog": "Missing", "etw": "Missing"},
+    "seq_mean": {"watchdog": "Missing", "etw": "Missing"},
+    "d_nw_rate": {"watchdog": "Proxy", "etw": "Proxy"},
+    "d_hi_ent": {"watchdog": "Proxy", "etw": "Proxy"},
+    "d_overwrite": {"watchdog": "Missing", "etw": "Proxy"},
+}
+
+
+def live_feature_status(
+    source_adapter: str = "watchdog_fallback",
+    live_model_active: bool = False,
+    features: Sequence[str] | None = None,
+) -> dict[str, str]:
+    """Return Direct/Proxy/Missing availability for each feature in live mode (RGX-F1)."""
+    target_features = list(features or FEATURES)
+    if not live_model_active:
+        return {name: "Missing" for name in target_features}
+    mode = "etw" if "etw" in source_adapter.lower() else "watchdog"
+    return {
+        name: LIVE_FEATURE_POLICY.get(name, {}).get(mode, "Missing")
+        for name in target_features
+    }
+
+
+def _event_to_dict(event: Any) -> dict[str, Any]:
+    if is_dataclass(event) and not isinstance(event, type):
+        return asdict(event)
+    if isinstance(event, Mapping):
+        return dict(event)
+    raise TypeError(f"Unsupported event object: {type(event).__name__}")
+
+
+def canonical_events_to_bin(
+    events: Sequence[Any],
+    entropy_by_path: Mapping[str, float] | None = None,
+    write_bytes_delta: float = 0.0,
+    hi_entropy_threshold: float = 7.0,
+) -> tuple[dict[str, float], dict[str, str]]:
+    """Aggregate CanonicalEvent records into one 1.0 s FeatureBuilder bin + availability map."""
+    write_types = {"file_created", "file_modified", "file_renamed"}
+    ent_map = dict(entropy_by_path or {})
+    normalized_writes: list[dict[str, Any]] = []
+    explicit_bytes_present = False
+    source_adapter = "watchdog_fallback"
+
+    for raw_ev in events:
+        ev = _event_to_dict(raw_ev)
+        source_adapter = str(ev.get("source_adapter") or source_adapter)
+        ev_type = str(ev.get("event_type") or "")
+        if ev_type not in write_types:
+            continue
+        file_info = ev.get("file") if isinstance(ev.get("file"), Mapping) else {}
+        path = str(file_info.get("path") or "")
+        raw_size = file_info.get("size_bytes", file_info.get("bytes"))
+        if raw_size is not None:
+            explicit_bytes_present = True
+            size_val = max(0, int(raw_size))
+        else:
+            size_val = 0
+        raw_ent = file_info.get("entropy", ent_map.get(path))
+        ent_val = max(0.0, float(raw_ent)) if raw_ent is not None else 0.0
+        normalized_writes.append({"bytes": size_val, "entropy": ent_val})
+
+    bin_rec = live_events_to_bin(normalized_writes, hi_entropy_threshold=hi_entropy_threshold)
+    if not explicit_bytes_present and float(write_bytes_delta) > 0.0 and normalized_writes:
+        bin_rec["bytes_w"] = float(write_bytes_delta)
+
+    status = live_feature_status(
+        source_adapter=source_adapter,
+        live_model_active=True,
+        features=SURVIVING_LIVE_FEATURES,
+    )
+    return bin_rec, status
 
 
 def live_events_to_bin(

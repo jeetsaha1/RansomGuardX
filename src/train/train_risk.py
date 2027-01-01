@@ -81,9 +81,9 @@ def train_risk_models(
         "schema_version": FEATURE_SCHEMA_VERSION,
         "bin_width_s": float(cfg["bins"]["step_s"]),
     }
-    joblib.dump(bundle, models_dir / "risk_rf.joblib")
-    joblib.dump(lr, models_dir / "baseline_lr.joblib")
-    joblib.dump(dt, models_dir / "baseline_dt.joblib")
+    joblib.dump(bundle, models_dir / "risk_rf.joblib", compress=3)
+    joblib.dump(lr, models_dir / "baseline_lr.joblib", compress=3)
+    joblib.dump(dt, models_dir / "baseline_dt.joblib", compress=3)
     return bundle
 
 
