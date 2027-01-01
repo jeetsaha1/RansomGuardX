@@ -10,6 +10,7 @@ from typing import Any
 import joblib
 
 from .config import PROJECT_ROOT
+from .signing import verify_checksum_manifest_signature
 
 
 def _verify_manifest_hashes(root: Path, required_files: tuple[str, ...]) -> None:
@@ -37,6 +38,7 @@ class ModelBundle:
         self,
         models_dir: Path | None = None,
         verify_checksums: bool = True,
+        signing_secret: str | bytes | None = None,
         lazy_stage: bool = False,
         signature_verifier: Callable[[Path], None] | None = None,
     ) -> None:
@@ -54,6 +56,10 @@ class ModelBundle:
             if meta_path.exists():
                 to_verify.append("meta.json")
             _verify_manifest_hashes(root, tuple(to_verify))
+            if signing_secret is not None:
+                verify_checksum_manifest_signature(
+                    root / "checksums.sha256", root / "checksums.sig", signing_secret
+                )
             if signature_verifier is not None:
                 signature_verifier(root)
 
