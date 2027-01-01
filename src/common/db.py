@@ -904,6 +904,92 @@ class Database:
             )
             return cursor.rowcount > 0
 
+    def detect_stale_endpoints(
+        self, max_age_seconds: float = 60.0, now_ts: float | None = None
+    ) -> list[dict[str, Any]]:
+        """Flag ENROLLED endpoints whose heartbeat expired as STALE and log an audit alert."""
+        cutoff = (time.time() if now_ts is None else float(now_ts)) - float(max_age_seconds)
+        with self.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, endpoint_id, host_id, last_heartbeat_ts, collector_health, status
+                FROM endpoints
+                WHERE status = 'ENROLLED' AND last_heartbeat_ts < ?
+                ORDER BY endpoint_id
+                """,
+                (cutoff,),
+            ).fetchall()
+            stale = [dict(r) for r in rows]
+            newly_stale = [r["endpoint_id"] for r in stale if r["collector_health"] != "STALE"]
+            if newly_stale:
+                connection.executemany(
+                    "UPDATE endpoints SET collector_health = 'STALE' WHERE endpoint_id = ?",
+                    [(eid,) for eid in newly_stale],
+                )
+        for eid in newly_stale:
+            self.append_audit(
+                "system",
+                "Administrator",
+                "endpoint.heartbeat_timeout",
+                eid,
+                "STALE",
+                detail={"max_age_seconds": float(max_age_seconds), "cutoff_ts": cutoff},
+                ts=now_ts,
+            )
+        for item in stale:
+            item["collector_health"] = "STALE"
+            item["tamper_suspected"] = True
+        return stale
+
+    def add_events_batch(
+        self, events: list[dict[str, Any]], incident_id: int | None = None
+    ) -> dict[str, int]:
+        """Insert a batch idempotently on event_id while tracking accepted P0 events."""
+        accepted = 0
+        deduplicated = 0
+        p0_accepted = 0
+        with self.connect() as connection:
+            for event in events:
+                payload_json = json.dumps(event, sort_keys=True)
+                prio = str(event.get("priority_class", "P1"))
+                cursor = connection.execute(
+                    """
+                    INSERT OR IGNORE INTO events
+                    (event_id, schema_version, event_time, ingestion_time,
+                     endpoint_id, host_id, event_type, source_adapter,
+                     priority_class, attribution_class, attribution_confidence,
+                     collector_health, incident_id, payload_json)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(event["event_id"]),
+                        str(event.get("schema_version", "1.0")),
+                        float(event["event_time"]),
+                        float(event.get("ingestion_time", event["event_time"])),
+                        str(event["endpoint_id"]),
+                        str(event["host_id"]),
+                        str(event["event_type"]),
+                        str(event["source_adapter"]),
+                        prio,
+                        str(event.get("attribution_class", "UNKNOWN")),
+                        float(event.get("attribution_confidence", 0.0)),
+                        str(event.get("collector_health", "HEALTHY")),
+                        incident_id,
+                        payload_json,
+                    ),
+                )
+                if cursor.rowcount > 0:
+                    accepted += 1
+                    if prio == "P0":
+                        p0_accepted += 1
+                else:
+                    deduplicated += 1
+        return {
+            "accepted": accepted,
+            "deduplicated": deduplicated,
+            "p0_accepted": p0_accepted,
+        }
+
     def revoke_endpoint(self, endpoint_id: str) -> None:
         with self.connect() as connection:
             connection.execute(
