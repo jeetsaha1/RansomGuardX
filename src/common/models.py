@@ -8,6 +8,7 @@ from typing import Any
 import joblib
 
 from .config import PROJECT_ROOT
+from .signing import verify_checksum_manifest_signature
 
 
 def _verify_manifest_hashes(root: Path, required_files: tuple[str, ...]) -> None:
@@ -31,7 +32,12 @@ def _verify_manifest_hashes(root: Path, required_files: tuple[str, ...]) -> None
 
 
 class ModelBundle:
-    def __init__(self, models_dir: Path | None = None, verify_checksums: bool = True) -> None:
+    def __init__(
+        self,
+        models_dir: Path | None = None,
+        verify_checksums: bool = True,
+        signing_secret: str | bytes | None = None,
+    ) -> None:
         root = models_dir or PROJECT_ROOT / "models"
         risk_path = root / "risk_rf.joblib"
         stage_path = root / "stage_rf.joblib"
@@ -46,6 +52,10 @@ class ModelBundle:
             if meta_path.exists():
                 to_verify.append("meta.json")
             _verify_manifest_hashes(root, tuple(to_verify))
+            if signing_secret is not None:
+                verify_checksum_manifest_signature(
+                    root / "checksums.sha256", root / "checksums.sig", signing_secret
+                )
 
         risk_bundle: dict[str, Any] = joblib.load(risk_path)
         self.rf = risk_bundle["rf"]

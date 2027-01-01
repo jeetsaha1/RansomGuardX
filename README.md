@@ -1,6 +1,7 @@
 # RansomGuard X
 
-RansomGuard X is a ransomware-risk detection prototype with two channels:
+RansomGuard X is a ransomware-risk detection, investigation, and containment
+prototype with two channels:
 
 - **Replay**: runs the calibrated ML and stage models over held-out RanSAP test
   traces without executing malware.
@@ -10,41 +11,29 @@ RansomGuard X is a ransomware-risk detection prototype with two channels:
 ## Quick start
 
 ```powershell
-$python = "D:\Program Files\python.exe"
-& $python -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000
-& $python -m streamlit run src\dashboard\app.py --server.port 8501
+.\.venv\Scripts\python.exe -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000
+# In a second terminal:
+.\.venv\Scripts\python.exe -m streamlit run src\dashboard\app.py --server.port 8501
 ```
 
-Or use `scripts\run_agent.bat` and `scripts\run_dashboard.bat`.
-Those helpers default to `D:\Program Files\python.exe`; set
-`$env:RANSOMGUARD_PYTHON` first if your working interpreter is elsewhere.
+Or use `scripts\run_agent.bat` and `scripts\run_dashboard.bat` (auto-detects
+`.venv\Scripts\python.exe`; override via `$env:RANSOMGUARD_PYTHON` if needed).
 
 The API is available at `http://127.0.0.1:8000`; the dashboard is served by
-Streamlit. The model artifacts must be present under `models/`, and processed
-replay data must be present at `data/processed/features_final.parquet`.
+Streamlit. Model artifacts live under `models/` (verified via
+`models/checksums.sha256`), and processed replay data lives at
+`data/processed/features_final.parquet`.
 
-## Replay and live operation
+## Security & response safety
 
-The dashboard's sidebar selects a test trace and controls start, pause, resume,
-stop, speed, and seek. Ground truth is shown only after replay completes.
-
-The live watch path defaults to `data/live_watch`. Start the collector from the
-API or dashboard. The live channel is rule-based, not an ML probability. The
-collector creates reversible honeypot decoys and a honeypot interaction is a
-high-confidence rule signal.
-
-Record a local benign baseline before making false-positive claims:
-
-```powershell
-python scripts\record_baseline.py --duration 7200
-```
-
-## Response safety
-
-Response is dry-run by default. Replay isolation is always simulated. Live
-containment is reversible and uses quarantine manifests; files are moved rather
-than deleted and processes are suspended rather than killed. Protected and
-allow-listed processes are refused.
+- Response is **dry-run by default** (`response.dry_run: true` in `config.yaml`).
+- Sensitive routes (`/response/*`, `/incidents/*/isolate`, `/live/*`, `/ws`,
+  and `/api/v1/audit` or endpoint management) require authentication and RBAC roles
+  (`Analyst`, `Responder`, `Administrator`, `Read-only Auditor`).
+- Containment routes enforce server-resolved targets from stored evidence (`RGX-S2`)
+  and reject arbitrary caller-supplied paths or PIDs (`P-09`).
+- Replay isolation is always `SIMULATED`. Live containment creates pre-action
+  manifests with SHA-256 hashes and supports verified release/rollback (`P-10`, `P-11`).
 
 ## Tests
 
@@ -56,17 +45,23 @@ python -m compileall -q src scripts tests
 ## Honest limitations
 
 - Local replay uses finalized feature rows because original raw RanSAP bins are
-  not included in this distribution.
-- Stage labels are weak-derived and not human annotated.
-- Current models represent 2021–2022-era families.
+  not included in this repository distribution.
+- Stage labels remain heuristic-derived (`stage_labels_human_verified: false`),
+  so `risk_rf` and `stage_rf` are grouped as one entropy-dependent evidence family.
+- Current replay models represent 2021-2022-era families (`eval_ransmap_report.json`
+  and `docs/RESULTS.md` document cross-dataset domain shift).
 - No live ransomware is executed.
 - NapierOne file classification and CIC-MalMem memory classification remain
-  deferred under the current cut line.
-- Use the scikit-learn version pinned in `requirements.txt` for artifact
-  compatibility.
+  deferred pending Phase 2 gate sign-off.
 
-## Data and citations
+## Project Documentation & Contracts
 
-See `docs/DATA_NOTES.md`, `docs/CITATIONS.md`, and `docs/RESULTS.md` when those
-artifacts are available. The project is based on RanSAP/RanSMAP, NapierOne, and
-CIC-MalMem references described in the implementation plan.
+- [Evaluation Results](docs/RESULTS.md)
+- [Live Channel Baseline](docs/LIVE_BASELINE.md)
+- [Live Feature Feasibility Study (`RGX-F1`)](docs/FEATURE_FEASIBILITY.md)
+- [Threshold Document (`RGX-V1`)](docs/THRESHOLD_DOCUMENT.md)
+- [Stage-Label Verification Sample (`RGX-E1`)](docs/STAGE_LABEL_VERIFICATION.md)
+- [Canonical Event Schema v1](docs/CANONICAL_EVENT_SCHEMA_V1.md)
+- [Policy Contract](docs/POLICY_CONTRACT.json) & [Playbook Contract](docs/PLAYBOOK_CONTRACT.json)
+- [Threat Model (`RGX-T2`)](docs/THREAT_MODEL.md) & [Traceability Matrix (`RGX-C1`)](docs/TRACEABILITY_MATRIX.md)
+- [Member 1 Handoff](docs/MEMBER1_HANDOFF.md)
