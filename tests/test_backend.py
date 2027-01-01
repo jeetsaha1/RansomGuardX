@@ -104,6 +104,65 @@ class BackendTests(unittest.TestCase):
             high_entropy.write_bytes(bytes(range(256)) * 256)
             self.assertEqual(collector._looks_encrypted(high_entropy), 1)
 
+    def test_p02_live_risk_uses_config_calibration(self):
+        from unittest.mock import patch
+
+        live_risk_cfg = self.cfg["live_risk"]
+        self.assertGreaterEqual(live_risk_cfg["denominators"]["write_mb"], 150.75)
+
+        calibrated = calculate_live_risk(
+            5.0,
+            0.0,
+            0.0,
+            0.0,
+            150.75,
+            False,
+            live_risk_cfg=live_risk_cfg,
+        )
+        legacy = calculate_live_risk(
+            5.0,
+            0.0,
+            0.0,
+            0.0,
+            150.75,
+            False,
+            live_risk_cfg={"denominators": {"write_mb": 50.0}},
+        )
+        self.assertLess(calibrated, 30.0)
+        self.assertLess(calibrated, legacy)
+
+        with self.assertRaises(ValueError):
+            calculate_live_risk(
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                live_risk_cfg={"denominators": {"write_mb": 0.0}},
+            )
+
+        with tempfile.TemporaryDirectory() as directory:
+            watch = Path(directory)
+            collector = LiveCollector(
+                self.cfg,
+                Database(watch / "live.db"),
+                RiskEngine(self.cfg, self.models),
+            )
+            with patch(
+                "src.runtime.live_collector.calculate_live_risk",
+                wraps=calculate_live_risk,
+            ) as mock_calc:
+                collector.step_window(
+                    previous_bytes=collector._write_bytes(),
+                    persist=False,
+                    dt=1.0,
+                    include_processes=False,
+                )
+            self.assertEqual(
+                mock_calc.call_args.kwargs.get("live_risk_cfg"),
+                live_risk_cfg,
+            )
+
     def test_missing_features_suppresses_stage_and_isolation(self):
         engine = RiskEngine(self.cfg, self.models)
         features = {name: 0.0 for name in self.models.features}
