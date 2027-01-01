@@ -372,6 +372,96 @@ class PlatformSecurityTests(unittest.TestCase):
             self.assertEqual(len(db.audit_logs()), 2)  # old + purge audit entry preserved
             self.assertEqual(len(db.actions()), 1)     # immutable action preserved
 
+    def test_missed_heartbeat_detects_killed_agent_and_logs_audit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app = create_app(db_path=Path(directory) / "hb.db")
+            db: Database = app.state.db
+            admin_tok = app.state.security.issue_token("admin1", "Administrator", mfa_verified=True)
+            admin_hdr = {"Authorization": f"Bearer {admin_tok}"}
+            client = TestClient(app)
+
+            client.post(
+                "/api/v1/endpoints/enroll",
+                json={"endpoint_id": "ep-kill-1", "host_id": "H-KILL", "device_secret": "sec-k"},
+                headers=admin_hdr,
+            )
+            # Simulate an old heartbeat (agent killed 180s ago)
+            db.record_heartbeat("ep-kill-1", collector_health="HEALTHY", ts=time.time() - 180.0)
+
+            res = client.post("/api/v1/endpoints/check-health?max_age_seconds=30", headers=admin_hdr)
+            self.assertEqual(res.status_code, 200)
+            body = res.json()
+            self.assertEqual(body["stale_count"], 1)
+            self.assertEqual(body["stale_endpoints"][0]["endpoint_id"], "ep-kill-1")
+            self.assertEqual(body["stale_endpoints"][0]["collector_health"], "STALE")
+            self.assertTrue(body["stale_endpoints"][0]["tamper_suspected"])
+
+            actions = [entry["action"] for entry in db.audit_logs()]
+            self.assertIn("endpoint.heartbeat_timeout", actions)
+
+    def test_offline_buffer_reconnection_preserves_p0_and_deduplicates(self):
+        from src.common.offline_buffer import OfflineTelemetryBuffer
+
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            app = create_app(db_path=tmp / "reconn.db")
+            admin_tok = app.state.security.issue_token("admin1", "Administrator", mfa_verified=True)
+            admin_hdr = {"Authorization": f"Bearer {admin_tok}"}
+            client = TestClient(app)
+            client.post(
+                "/api/v1/endpoints/enroll",
+                json={"endpoint_id": "ep-off-1", "host_id": "H-OFF", "device_secret": "sec-off"},
+                headers=admin_hdr,
+            )
+
+            buf = OfflineTelemetryBuffer(tmp / "offline_spool.jsonl", max_events=3)
+            # Queue 1 P0 critical alert + 3 P2 low-priority events while offline (capacity 3)
+            self.assertTrue(buf.enqueue({
+                "event_id": "ev-p0-1", "event_time": 100.0, "endpoint_id": "ep-off-1",
+                "host_id": "H-OFF", "event_type": "honeypot_touched", "source_adapter": "watchdog_fallback",
+                "priority_class": "P0",
+            }))
+            for idx in range(3):
+                buf.enqueue({
+                    "event_id": f"ev-p2-{idx}", "event_time": 101.0 + idx, "endpoint_id": "ep-off-1",
+                    "host_id": "H-OFF", "event_type": "file_modified", "source_adapter": "watchdog_fallback",
+                    "priority_class": "P2",
+                })
+            pending_ids = [ev["event_id"] for ev in buf.pending()]
+            self.assertIn("ev-p0-1", pending_ids)
+            self.assertEqual(buf.pending_count(), 3)
+            self.assertEqual(buf.dropped_p0, 0)
+
+            def _send(chunk: list[dict]) -> dict:
+                r = client.post(
+                    "/api/v1/telemetry/ingest",
+                    json={"endpoint_id": "ep-off-1", "device_secret": "sec-off", "events": chunk},
+                )
+                self.assertEqual(r.status_code, 200)
+                return r.json()
+
+            flush_res = buf.flush(_send, batch_size=2)
+            self.assertEqual(flush_res["flushed"], 3)
+            self.assertEqual(flush_res["accepted"], 3)
+            self.assertEqual(flush_res["remaining"], 0)
+
+            # Replaying the exact P0 event on reconnect deduplicates cleanly
+            dup = client.post(
+                "/api/v1/telemetry/ingest",
+                json={
+                    "endpoint_id": "ep-off-1",
+                    "device_secret": "sec-off",
+                    "events": [{
+                        "event_id": "ev-p0-1", "event_time": 100.0, "endpoint_id": "ep-off-1",
+                        "host_id": "H-OFF", "event_type": "honeypot_touched",
+                        "source_adapter": "watchdog_fallback", "priority_class": "P0",
+                    }],
+                },
+            )
+            self.assertEqual(dup.status_code, 200)
+            self.assertEqual(dup.json()["accepted"], 0)
+            self.assertEqual(dup.json()["deduplicated"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

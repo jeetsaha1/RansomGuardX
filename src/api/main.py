@@ -652,6 +652,16 @@ def create_app(
         db.record_heartbeat(endpoint_id, collector_health=request.collector_health)
         return {"endpoint_id": endpoint_id, "collector_health": request.collector_health}
 
+    @app.post("/api/v1/endpoints/check-health")
+    def check_endpoints_health(
+        max_age_seconds: float = Query(default=60.0, gt=0.0),
+        authorization: str | None = Header(default=None),
+        x_api_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _require_actor(authorization, x_api_token, VALID_ROLES)
+        stale = db.detect_stale_endpoints(max_age_seconds=max_age_seconds)
+        return {"max_age_seconds": float(max_age_seconds), "stale_count": len(stale), "stale_endpoints": stale}
+
     @app.post("/api/v1/endpoints/{endpoint_id}/revoke")
     def revoke_endpoint(
         endpoint_id: str,
@@ -675,12 +685,13 @@ def create_app(
             security.verify_endpoint_credentials(request.endpoint_id, request.device_secret)
         except SecurityError as exc:
             raise HTTPException(status_code=401, detail=str(exc)) from exc
-        stored = 0
-        for ev in request.events:
-            if isinstance(ev, dict) and "event_id" in ev and "event_time" in ev:
-                db.add_event(ev)
-                stored += 1
-        return {"endpoint_id": request.endpoint_id, "accepted": stored}
+        valid_events = [
+            ev
+            for ev in request.events
+            if isinstance(ev, dict) and "event_id" in ev and "event_time" in ev
+        ]
+        summary = db.add_events_batch(valid_events)
+        return {"endpoint_id": request.endpoint_id, **summary}
 
     @app.get("/api/v1/events")
     def list_events(
