@@ -142,3 +142,11 @@ Evaluated via `src/train/eval_anomaly.py` (`docs/reports/eval_anomaly_temporal_r
    - **2-hour local live baseline** (`LIVE_BASELINE.md`, `P-22`, `P-02`) and **Option A live-trained model** (`docs/FEATURE_FEASIBILITY.md`).
    - **Phase 2 RanSMAP** (`LockBit`, `REvil`, `Conti`, concurrent `mix/` evasion `RGX-E3`) and broader benign workloads (backup, database, sync, media).
    - **Deferred classifiers:** NapierOne file classifier and CIC-MalMem memory classifier remain deferred until Phase 2 gates pass.
+
+---
+
+## P-02 Live Risk Calibration (Phase 0)
+
+- **Baseline source:** `docs/LIVE_BASELINE.md` (`7,200.94 s` / `2.00 endpoint-hours`, `7,200` `1.0 s` windows on Windows 11, Python 3.11) recorded `0` debounced High/Critical alerts (`0.0 / endpoint-hour`) and `0` honeypot hits, while benign disk write throughput reached `write_mb_per_s` p99.9 = `150.75 MB/s` (p99.9 `files_modified_per_s = 5.00`, `files_renamed_per_s = 0.00`, `encrypted_looking_per_s = 0.00`, `new_extensions_per_s = 0.00`, `live_risk = 10.21`, `ema_risk = 11.40`).
+- **Calibration (`config.yaml` `live_risk`, `calibration_version: "0.2.0"`):** Moved hardcoded weights, denominators, and `honeypot_floor: 85.0` from `src/runtime/live_collector.py` into `config.yaml` and raised `denominators.write_mb` from `50.0` (which saturated completely below the benign `150.75 MB/s` p99.9) to `200.0` while preserving `calculate_live_risk()` positional defaults for compatibility.
+

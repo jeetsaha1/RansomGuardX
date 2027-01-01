@@ -90,6 +90,7 @@ class RiskEngine:
         raw_risk: float | None = None,
         features_available: bool = True,
         feature_status: Mapping[str, str] | None = None,
+        live_signals: Mapping[str, bool] | None = None,
     ) -> dict[str, Any]:
         if feature_status is not None:
             status_map = {
@@ -158,19 +159,42 @@ class RiskEngine:
                 "method_version": exp_result["method_version"],
                 "feature_schema_version": str(self.models.meta.get("feature_schema_version", FEATURE_SCHEMA_VERSION)),
             }
+        schema_ver = str(self.models.meta.get("feature_schema_version", FEATURE_SCHEMA_VERSION))
+        model_ver = str(
+            self.models.meta.get("model_version")
+            or self.models.meta.get("training_timestamp")
+            or "replay-rf-1.0"
+        )
+        cal_ver = str(
+            self.cfg.get("live_risk", {}).get("calibration_version")
+            if missing_ml
+            else self.models.meta.get("calibration_method", "Isotonic")
+        )
+
         evidence_families = build_evidence_families(
             self.models.features,
             missing_ml=missing_ml,
             stage_human_verified=bool(self.models.meta.get("stage_labels_human_verified", False)),
+            live_signals=live_signals,
+        )
+        # Bounded decision confidence [0, 1]; penalized by half when ML features are unavailable.
+        raw_certainty = abs((raw / 50.0) - 1.0)
+        confidence = round(
+            float(max(0.0, min(1.0, raw_certainty * (0.5 if missing_ml else 1.0)))),
+            4,
         )
         return {
             "ts": ts, "entity": entity, "raw": raw, "risk": self.ema,
+            "confidence": confidence,
             "state": self.state, "trajectory": trajectory, "slope": slope,
             "stage": stage_label, "stage_probs": stage_probs,
             "explanation": explanation, "explanation_meta": explanation_meta,
             "evidence_families": evidence_families,
             "recommend_isolation": critical,
             "feature_status": status_map,
+            "feature_schema_version": schema_ver,
+            "model_version": model_ver,
+            "calibration_version": cal_ver,
         }
 
     def _slope(self) -> float:
@@ -211,3 +235,34 @@ class RiskEngine:
 
     def _explain(self, features: Mapping[str, float]) -> list[dict[str, float | str]]:
         return self.explainer.explain(features)["contributions"]
+
+
+def build_policy_input(
+    prediction: Mapping[str, Any],
+    attribution_class: str = "UNKNOWN",
+    features_available: bool | None = None,
+) -> dict[str, Any]:
+    """Build the policy-engine input payload from a RiskEngine prediction (Member 1 -> Member 3)."""
+    f_status = dict(prediction.get("feature_status", {}))
+    inferred_avail = (
+        not all(v == "Missing" for v in f_status.values())
+        if f_status
+        else bool(prediction.get("stage") != "Unavailable")
+    )
+    avail = inferred_avail if features_available is None else bool(features_available)
+    return {
+        "ts": prediction.get("ts"),
+        "entity": prediction.get("entity"),
+        "risk": float(prediction.get("risk", 0.0)),
+        "confidence": float(prediction.get("confidence", 0.0)),
+        "state": str(prediction.get("state", "Normal")),
+        "stage": str(prediction.get("stage", "Unavailable")),
+        "evidence_families": dict(prediction.get("evidence_families", {})),
+        "features_available": avail,
+        "feature_status": f_status,
+        "attribution_class": str(attribution_class),
+        "feature_schema_version": str(prediction.get("feature_schema_version", FEATURE_SCHEMA_VERSION)),
+        "model_version": str(prediction.get("model_version", "unknown")),
+        "calibration_version": str(prediction.get("calibration_version", "unknown")),
+    }
+
