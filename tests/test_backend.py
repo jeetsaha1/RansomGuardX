@@ -394,6 +394,43 @@ class BackendTests(unittest.TestCase):
             self.assertIn("observer_not_running", blind["reasons"])
             collector._thread = None
 
+    def test_risk_engine_contract_versions_confidence_and_policy_bridge(self):
+        from src.response.policy_engine import PolicyEngine
+        from src.runtime.risk_engine import build_policy_input
+
+        engine = RiskEngine(self.cfg, self.models, use_shap=False)
+        zeros = {name: 0.0 for name in self.models.features}
+        live_res = engine.update(
+            zeros,
+            1.0,
+            "LIVE",
+            raw_risk=90.0,
+            features_available=False,
+            live_signals={"live_rule_engine": True, "honeypot_integrity": True},
+        )
+        self.assertIn("confidence", live_res)
+        self.assertEqual(live_res["calibration_version"], self.cfg["live_risk"]["calibration_version"])
+        self.assertEqual(live_res["feature_schema_version"], "1.0.0")
+        self.assertEqual(live_res["evidence_families"]["independent_family_count"], 2)
+
+        policy_payload = build_policy_input(live_res, attribution_class="DIRECT_OS")
+        decision = PolicyEngine().evaluate_incident(policy_payload)
+        self.assertEqual(decision["decision"], "MONITOR")
+
+    def test_lazy_stage_model_bundle_defers_stage_deserialization(self):
+        from src.common.models import ModelBundle
+
+        verified_roots = []
+        lazy_bundle = ModelBundle(
+            lazy_stage=True,
+            signature_verifier=lambda root: verified_roots.append(root),
+        )
+        self.assertEqual(len(verified_roots), 1)
+        self.assertIsNone(lazy_bundle._stage)
+        stage_model = lazy_bundle.stage
+        self.assertIsNotNone(stage_model)
+        self.assertEqual(stage_model.n_features_in_, len(lazy_bundle.features) + 2)
+
 
 
 

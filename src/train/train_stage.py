@@ -138,7 +138,7 @@ def train_stage_model(
     )
     stage_rf.fit(enriched[stage_cols], enriched["stage_label"].astype(int))
     stage_rf.n_jobs = 1
-    joblib.dump(stage_rf, models_dir / "stage_rf.joblib")
+    joblib.dump(stage_rf, models_dir / "stage_rf.joblib", compress=3)
 
     # Compute benign-only training stats for fallback local explanations.
     benign_train = train_df[train_df["risk_label"] == 0]
