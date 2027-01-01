@@ -1,0 +1,213 @@
+{
+  "generated_at": "2027-01-01T12:28:04.158358+00:00",
+  "member": "Member 1 (Detection, ML & Evaluation Lead)",
+  "bin_width_s": 1.0,
+  "replay_per_bin_rf": {
+    "unit": "per_bin",
+    "n_bins": 12207,
+    "roc_auc": 0.9922,
+    "pr_auc": 0.9927,
+    "precision": 0.9639,
+    "recall": 0.9639,
+    "f1": 0.9639,
+    "fpr": 0.0478,
+    "brier": 0.0316,
+    "tp": 6706,
+    "fp": 251,
+    "fn": 251,
+    "tn": 4999,
+    "prior_shift_ppv": {
+      "prevalence_0.01": 0.169221,
+      "prevalence_0.001": 0.019786,
+      "prevalence_0.0001": 0.002013
+    }
+  },
+  "anomaly_temporal_summary": {
+    "ransap_test": {
+      "isolation_forest_p95_val": {
+        "unit": "per_bin",
+        "n_bins": 12207,
+        "roc_auc": 0.8845,
+        "pr_auc": 0.9247,
+        "precision": 0.9544,
+        "recall": 0.6501,
+        "f1": 0.7734,
+        "fpr": 0.0411
+      },
+      "temporal_lag2_hgb": {
+        "unit": "per_bin",
+        "n_bins": 12207,
+        "roc_auc": 0.9933,
+        "pr_auc": 0.9949,
+        "precision": 0.9756,
+        "recall": 0.9667,
+        "f1": 0.9711,
+        "fpr": 0.032
+      }
+    },
+    "ransmap_original": {
+      "isolation_forest_p95_val": {
+        "unit": "per_bin",
+        "n_bins": 23333,
+        "roc_auc": 0.8432,
+        "pr_auc": 0.929,
+        "precision": 0.9463,
+        "recall": 0.6124,
+        "f1": 0.7436,
+        "fpr": 0.0746
+      },
+      "temporal_lag2_hgb": {
+        "unit": "per_bin",
+        "n_bins": 23333,
+        "roc_auc": 0.9462,
+        "pr_auc": 0.9778,
+        "precision": 0.8494,
+        "recall": 0.9376,
+        "f1": 0.8914,
+        "fpr": 0.3566
+      }
+    }
+  },
+  "recalibration_profiles": {
+    "prevalence_0.01": {
+      "source_prevalence": 0.5,
+      "target_prevalence": 0.01,
+      "recommended_raw_threshold": 0.95,
+      "expected_tpr_at_rec": 0.8653,
+      "expected_fpr_at_rec": 0.0078,
+      "projected_ppv_at_rec": 0.528128,
+      "adjusted_prob_mean": 0.475674
+    },
+    "prevalence_0.001": {
+      "source_prevalence": 0.5,
+      "target_prevalence": 0.001,
+      "recommended_raw_threshold": 0.95,
+      "expected_tpr_at_rec": 0.8653,
+      "expected_fpr_at_rec": 0.0078,
+      "projected_ppv_at_rec": 0.09984,
+      "adjusted_prob_mean": 0.447015
+    },
+    "prevalence_0.0001": {
+      "source_prevalence": 0.5,
+      "target_prevalence": 0.0001,
+      "recommended_raw_threshold": 0.95,
+      "expected_tpr_at_rec": 0.8653,
+      "expected_fpr_at_rec": 0.0078,
+      "projected_ppv_at_rec": 0.01096,
+      "adjusted_prob_mean": 0.437607
+    }
+  },
+  "model_loading_benchmark": {
+    "risk_rf_mb": 25.89,
+    "stage_rf_mb": 31.31,
+    "total_mb": 57.2,
+    "eager_load_ms": 3599.03,
+    "lazy_live_load_ms": 281.38,
+    "saved_ms": 3317.65
+  },
+  "threshold_rows": [
+    {
+      "id": 1,
+      "metric": "Benign false alerts per endpoint-hour (Live host)",
+      "unit": "alerts / endpoint-hour",
+      "measured": 0.0,
+      "proposed_threshold": "<= 1.0 (Phase 2 draft candidate)",
+      "status": "Baseline Recorded (Pending Sign-off)"
+    },
+    {
+      "id": 2,
+      "metric": "Benign false alerts per endpoint-hour (Replay)",
+      "unit": "alerts / endpoint-hour",
+      "measured": 10.2857,
+      "proposed_threshold": "<= 2.0 after RGX-M1 recalibration",
+      "status": "Baseline Recorded (Pending Sign-off)"
+    },
+    {
+      "id": 3,
+      "metric": "Held-out ransomware recall (per_trace)",
+      "unit": "traces detected / total",
+      "measured": "37/37 (95% CI [0.9059, 1.0])",
+      "proposed_threshold": ">= 0.95 (Wilson lower bound >= 0.85)",
+      "status": "Baseline Recorded (Pending Sign-off)"
+    },
+    {
+      "id": 4,
+      "metric": "Unseen-family recall (LOFO & RanSMAP)",
+      "unit": "traces detected / total",
+      "measured": {
+        "ransap_lofo_100pct_families": "8/9",
+        "ransmap_original_traces": "80/80",
+        "ransmap_zero_shot_benign_alerts_per_hr": 68.4374
+      },
+      "proposed_threshold": ">= 0.90 per-trace with domain recalibration",
+      "status": "Baseline Recorded (Pending Sign-off)"
+    },
+    {
+      "id": 5,
+      "metric": "Detection latency to High (1.0 s bin, post-warmup)",
+      "unit": "seconds (median / p90)",
+      "measured": {
+        "median_s": 3.0,
+        "p90_s": 3.0
+      },
+      "proposed_threshold": "<= 5.0 s median / <= 10.0 s p90",
+      "status": "Baseline Recorded (Pending Sign-off)"
+    },
+    {
+      "id": 6,
+      "metric": "Containment & approval time budgets (T_contain / T_approve)",
+      "unit": "seconds",
+      "measured": null,
+      "proposed_threshold": "T_contain <= 30.0 s, T_approve <= 300.0 s (POLICY_CONTRACT.json)",
+      "status": "Pending Teammate Baseline (Member 3 Phase 3)"
+    },
+    {
+      "id": 7,
+      "metric": "Process attribution accuracy per class",
+      "unit": "% correct & coverage %",
+      "measured": null,
+      "proposed_threshold": ">= 95% DIRECT_OS when privileged ETW active",
+      "status": "Pending Teammate Baseline (Member 2 Phase 1)"
+    },
+    {
+      "id": 8,
+      "metric": "Event-loss rate & P0 event preservation",
+      "unit": "% lost & P0 drops",
+      "measured": null,
+      "proposed_threshold": "0 silent P0 drops; visible BLIND alert on overflow",
+      "status": "Pending Teammate Baseline (Member 2 Phase 1)"
+    },
+    {
+      "id": 9,
+      "metric": "Agent CPU / RAM / Disk I/O resource budget",
+      "unit": "% CPU, MB RAM, MB/s I/O",
+      "measured": null,
+      "proposed_threshold": "<= 5% CPU mean, <= 250 MB RAM",
+      "status": "Pending Teammate Baseline (Member 2 Phase 1)"
+    },
+    {
+      "id": 10,
+      "metric": "Recovery RPO / RTO & restore hash verification",
+      "unit": "minutes, % verified",
+      "measured": null,
+      "proposed_threshold": "100% SHA-256 verified restore",
+      "status": "Pending Teammate Baseline (Member 3 Phase 3)"
+    },
+    {
+      "id": 11,
+      "metric": "Time to detect agent tampering",
+      "unit": "seconds",
+      "measured": null,
+      "proposed_threshold": "<= 15.0 s heartbeat/integrity alert",
+      "status": "Pending Teammate Baseline (Members 2 & 4 Phase 4)"
+    },
+    {
+      "id": 12,
+      "metric": "Local explanation latency (SHAP TreeExplainer)",
+      "unit": "ms / window",
+      "measured": 84.723,
+      "proposed_threshold": "< 500 ms / window",
+      "status": "Met"
+    }
+  ]
+}

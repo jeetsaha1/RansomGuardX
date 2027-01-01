@@ -104,6 +104,65 @@ class BackendTests(unittest.TestCase):
             high_entropy.write_bytes(bytes(range(256)) * 256)
             self.assertEqual(collector._looks_encrypted(high_entropy), 1)
 
+    def test_p02_live_risk_uses_config_calibration(self):
+        from unittest.mock import patch
+
+        live_risk_cfg = self.cfg["live_risk"]
+        self.assertGreaterEqual(live_risk_cfg["denominators"]["write_mb"], 150.75)
+
+        calibrated = calculate_live_risk(
+            5.0,
+            0.0,
+            0.0,
+            0.0,
+            150.75,
+            False,
+            live_risk_cfg=live_risk_cfg,
+        )
+        legacy = calculate_live_risk(
+            5.0,
+            0.0,
+            0.0,
+            0.0,
+            150.75,
+            False,
+            live_risk_cfg={"denominators": {"write_mb": 50.0}},
+        )
+        self.assertLess(calibrated, 30.0)
+        self.assertLess(calibrated, legacy)
+
+        with self.assertRaises(ValueError):
+            calculate_live_risk(
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                live_risk_cfg={"denominators": {"write_mb": 0.0}},
+            )
+
+        with tempfile.TemporaryDirectory() as directory:
+            watch = Path(directory)
+            collector = LiveCollector(
+                self.cfg,
+                Database(watch / "live.db"),
+                RiskEngine(self.cfg, self.models),
+            )
+            with patch(
+                "src.runtime.live_collector.calculate_live_risk",
+                wraps=calculate_live_risk,
+            ) as mock_calc:
+                collector.step_window(
+                    previous_bytes=collector._write_bytes(),
+                    persist=False,
+                    dt=1.0,
+                    include_processes=False,
+                )
+            self.assertEqual(
+                mock_calc.call_args.kwargs.get("live_risk_cfg"),
+                live_risk_cfg,
+            )
+
     def test_missing_features_suppresses_stage_and_isolation(self):
         engine = RiskEngine(self.cfg, self.models)
         features = {name: 0.0 for name in self.models.features}
@@ -334,6 +393,43 @@ class BackendTests(unittest.TestCase):
             self.assertEqual(blind["state"], "BLIND")
             self.assertIn("observer_not_running", blind["reasons"])
             collector._thread = None
+
+    def test_risk_engine_contract_versions_confidence_and_policy_bridge(self):
+        from src.response.policy_engine import PolicyEngine
+        from src.runtime.risk_engine import build_policy_input
+
+        engine = RiskEngine(self.cfg, self.models, use_shap=False)
+        zeros = {name: 0.0 for name in self.models.features}
+        live_res = engine.update(
+            zeros,
+            1.0,
+            "LIVE",
+            raw_risk=90.0,
+            features_available=False,
+            live_signals={"live_rule_engine": True, "honeypot_integrity": True},
+        )
+        self.assertIn("confidence", live_res)
+        self.assertEqual(live_res["calibration_version"], self.cfg["live_risk"]["calibration_version"])
+        self.assertEqual(live_res["feature_schema_version"], "1.0.0")
+        self.assertEqual(live_res["evidence_families"]["independent_family_count"], 2)
+
+        policy_payload = build_policy_input(live_res, attribution_class="DIRECT_OS")
+        decision = PolicyEngine().evaluate_incident(policy_payload)
+        self.assertEqual(decision["decision"], "MONITOR")
+
+    def test_lazy_stage_model_bundle_defers_stage_deserialization(self):
+        from src.common.models import ModelBundle
+
+        verified_roots = []
+        lazy_bundle = ModelBundle(
+            lazy_stage=True,
+            signature_verifier=lambda root: verified_roots.append(root),
+        )
+        self.assertEqual(len(verified_roots), 1)
+        self.assertIsNone(lazy_bundle._stage)
+        stage_model = lazy_bundle.stage
+        self.assertIsNotNone(stage_model)
+        self.assertEqual(stage_model.n_features_in_, len(lazy_bundle.features) + 2)
 
 
 

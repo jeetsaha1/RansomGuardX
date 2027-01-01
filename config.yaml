@@ -36,3 +36,20 @@ response:
 live:
   watch_paths: ["data/live_watch"]
   honeypots_per_folder: 2
+
+live_risk:
+  calibration_version: "0.2.0"
+  baseline_source: "docs/LIVE_BASELINE.md"
+  weights:
+    modified: 40.0
+    renamed: 25.0
+    encrypted_looking: 20.0
+    new_extensions: 10.0
+    write_mb: 5.0
+  denominators:
+    modified: 20.0
+    renamed: 10.0
+    encrypted_looking: 3.0
+    new_extensions: 5.0
+    write_mb: 200.0
+  honeypot_floor: 85.0
