@@ -7,6 +7,8 @@ __pycache__/
 venv/
 .pytest_cache/
 .env
+*.key
+.secrets/
 data/manifests/
 data/quarantine/
 data/suspended_processes.json

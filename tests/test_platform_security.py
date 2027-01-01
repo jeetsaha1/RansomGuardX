@@ -16,6 +16,7 @@ from src.common.db import Database
 from src.common.models import ModelBundle
 from src.common.signing import (
     SigningError,
+    load_or_create_signing_key,
     sign_checksum_manifest,
     sign_payload,
     verify_policy_bundle,
@@ -274,6 +275,102 @@ class PlatformSecurityTests(unittest.TestCase):
                 ).status_code,
                 401,
             )
+
+    def test_investigation_read_apis_and_auditor_rbac(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app = create_app(db_path=Path(directory) / "inv.db")
+            db: Database = app.state.db
+            inc_id = db.open_incident(5.0, "LIVE", None, 85.0, "Critical", "Unavailable")
+            db.upsert_process({"process_instance_id": "100:5.0", "pid": 100, "create_time": 5.0, "name": "sim.exe", "attribution_class": "DIRECT_OS", "last_seen_ts": 6.0})
+            db.add_evidence(inc_id, "file_modified", "threat_artifact", "rate_fanout", target_path="C:/tmp/a.bin")
+            db.add_event({"event_id": "ev-inv-1", "event_time": 6.0, "endpoint_id": "ep1", "host_id": "h1", "event_type": "file_modified", "source_adapter": "watchdog_fallback"}, incident_id=inc_id)
+
+            client = TestClient(app)
+            self.assertEqual(client.get("/api/v1/events").status_code, 401)
+            self.assertEqual(client.get("/api/v1/processes").status_code, 401)
+
+            auditor_tok = app.state.security.issue_token("auditor1", "Read-only Auditor")
+            hdr = {"Authorization": f"Bearer {auditor_tok}"}
+            self.assertEqual(len(client.get("/api/v1/events", headers=hdr).json()), 1)
+            self.assertEqual(len(client.get("/api/v1/processes", headers=hdr).json()), 1)
+            self.assertEqual(len(client.get(f"/api/v1/incidents/{inc_id}/evidence", headers=hdr).json()), 1)
+
+    def test_offhost_audit_forwarding_and_tamper_alert(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app = create_app(db_path=Path(directory) / "fwd.db")
+            admin_tok = app.state.security.issue_token("admin1", "Administrator", mfa_verified=True)
+            admin_hdr = {"Authorization": f"Bearer {admin_tok}"}
+            client = TestClient(app)
+
+            client.post("/api/v1/endpoints/enroll", json={"endpoint_id": "ep-fwd-1", "host_id": "H1", "device_secret": "sec1"}, headers=admin_hdr)
+
+            r1 = client.post("/api/v1/audit/forward", json={"endpoint_id": "ep-fwd-1", "device_secret": "sec1", "head_hash": "hash-10", "entry_count": 10})
+            self.assertEqual(r1.status_code, 200)
+            self.assertTrue(r1.json()["verified"])
+
+            # Truncated entry_count raises verified=False alert and writes immutable audit_log alert
+            r2 = client.post("/api/v1/audit/forward", json={"endpoint_id": "ep-fwd-1", "device_secret": "sec1", "head_hash": "hash-04", "entry_count": 4})
+            self.assertEqual(r2.status_code, 200)
+            self.assertFalse(r2.json()["verified"])
+            self.assertIn("truncated", r2.json()["alert_reason"].lower())
+
+            fwd_list = client.get("/api/v1/audit/forwarding", headers=admin_hdr).json()
+            self.assertEqual(len(fwd_list), 2)
+
+    def test_signed_policy_publish_and_device_distribution(self):
+        policy_secret = "central-policy-secret"
+        with tempfile.TemporaryDirectory() as directory:
+            app = create_app(db_path=Path(directory) / "pol.db", policy_secret=policy_secret)
+            admin_tok = app.state.security.issue_token("admin1", "Administrator", mfa_verified=True)
+            admin_hdr = {"Authorization": f"Bearer {admin_tok}"}
+            client = TestClient(app)
+            client.post("/api/v1/endpoints/enroll", json={"endpoint_id": "ep-pol-1", "host_id": "H1", "device_secret": "sec-p"}, headers=admin_hdr)
+
+            signed_v2 = sign_payload({"policy_contract_version": "1.1.0", "anti_rollback_counter": 2}, policy_secret)
+            pub = client.post("/api/v1/policies/publish", json={"policy": signed_v2}, headers=admin_hdr)
+            self.assertEqual(pub.status_code, 200)
+            self.assertEqual(pub.json()["anti_rollback_counter"], 2)
+
+            latest = client.get("/api/v1/policies/latest?endpoint_id=ep-pol-1", headers={"X-Device-Secret": "sec-p"})
+            self.assertEqual(latest.status_code, 200)
+            self.assertEqual(latest.json()["policy_version"], "1.1.0")
+
+            # Lower counter rollback rejected (400)
+            signed_v1 = sign_payload({"policy_contract_version": "1.0.0", "anti_rollback_counter": 1}, policy_secret)
+            self.assertEqual(client.post("/api/v1/policies/publish", json={"policy": signed_v1}, headers=admin_hdr).status_code, 400)
+
+    def test_model_swap_and_retention_purge_and_key_provisioning(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tmp_models = Path(directory) / "models"
+            shutil.copytree(Path(__file__).resolve().parents[1] / "models", tmp_models)
+            # Swap risk_rf.joblib with stage_rf.joblib -> checksum rejection before joblib.load
+            shutil.copyfile(tmp_models / "stage_rf.joblib", tmp_models / "risk_rf.joblib")
+            with self.assertRaises(ValueError):
+                ModelBundle(tmp_models, verify_checksums=True)
+
+            key_file = Path(directory) / ".secrets" / "signing.key"
+            k1 = load_or_create_signing_key(key_file)
+            k2 = load_or_create_signing_key(key_file)
+            self.assertEqual(len(k1), 64)
+            self.assertEqual(k1, k2)
+
+            app = create_app(db_path=Path(directory) / "ret.db")
+            db: Database = app.state.db
+            old_ts = time.time() - (40 * 86400)
+            now_ts = time.time()
+            base_w = {"entity": "e1", "raw": 10.0, "risk": 10.0, "state": "Normal", "trajectory": "Stable", "slope": 0.0, "stage": "Normal", "stage_probs": {"Normal": 1.0}, "explanation": []}
+            db.add_window({"ts": old_ts, "source": "LIVE", "trace_id": None, **base_w})
+            db.add_window({"ts": now_ts, "source": "LIVE", "trace_id": None, **base_w})
+            db.append_audit("admin1", "Administrator", "init", "db", "OK", ts=old_ts)
+            db.add_action(None, old_ts, "isolate", "t", "DRY_RUN", "ok", True)
+
+            admin_tok = app.state.security.issue_token("admin1", "Administrator", mfa_verified=True)
+            res = TestClient(app).post("/api/v1/retention/purge", json={"retention_days": 30}, headers={"Authorization": f"Bearer {admin_tok}"})
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(res.json()["windows_purged"], 1)
+            self.assertEqual(len(db.history()), 1)
+            self.assertEqual(len(db.audit_logs()), 2)  # old + purge audit entry preserved
+            self.assertEqual(len(db.actions()), 1)     # immutable action preserved
 
 
 if __name__ == "__main__":

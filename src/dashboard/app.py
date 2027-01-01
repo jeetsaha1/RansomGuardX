@@ -200,19 +200,23 @@ def _render_incidents(state: dict[str, Any]) -> None:
             pass
 
         col1, col2, col3 = st.columns(3)
-        if col1.button("Acknowledge", key=f"ack-{incident_id}"):
+        role = st.session_state.get("auth_role", "Anonymous")
+        can_respond = role in {"Responder", "Administrator"}
+        if not can_respond:
+            st.info(f"Signed-in role '{role}' is read-only for response actions (`Responder` or `Administrator` required).")
+        if col1.button("Acknowledge", key=f"ack-{incident_id}", disabled=role not in {"Analyst", "Responder", "Administrator"}):
             try:
                 post_json(f"/incidents/{incident_id}/acknowledge")
                 st.success(f"Incident #{incident_id} acknowledged")
             except requests.RequestException as exc:
                 st.error(f"Auth/action failed: {exc}")
-        if col2.button("Isolate (Server Targets)", key=f"isolate-{incident_id}"):
+        if col2.button("Isolate (Server Targets)", key=f"isolate-{incident_id}", disabled=not can_respond):
             try:
                 result = post_json("/response/isolate", {"incident_id": incident_id})
                 st.success(f"Isolation recorded: {result.get('mode', 'UNKNOWN')}")
             except requests.RequestException as exc:
                 st.error(f"Isolation blocked: {exc}")
-        if col3.button("Release", key=f"release-{incident_id}"):
+        if col3.button("Release", key=f"release-{incident_id}", disabled=not can_respond):
             try:
                 result = post_json("/response/release", {"incident_id": incident_id})
                 st.success(f"Incident status: {result.get('status', 'UNKNOWN')}")
@@ -235,9 +239,11 @@ def _render_controls(traces: list[dict[str, Any]], replay: dict[str, Any]) -> st
                     use_auth=False,
                 )
                 st.session_state["api_token"] = res["access_token"]
+                st.session_state["auth_role"] = res["role"]
                 st.success(f"Signed in as {res['role']}")
             except requests.RequestException as exc:
                 st.error(f"Sign-in failed: {exc}")
+        st.caption(f"Current role: {st.session_state.get('auth_role', 'Anonymous')}")
 
     st.sidebar.header("Replay controls")
     options = {f"{item.get('family', '')} · {item['trace_id']}": item["trace_id"] for item in traces}
@@ -298,6 +304,7 @@ def render_dashboard() -> None:
 
     tabs = st.tabs([
         "Overview",
+        "Investigation",
         "Model Evidence",
         "Response & Recovery Centre",
         "Audit & Fleet",
@@ -319,25 +326,43 @@ def render_dashboard() -> None:
             st.subheader("Top live writers")
             st.dataframe(pd.DataFrame(state["live"]["top_processes"]), use_container_width=True, hide_index=True)
     with tabs[1]:
-        st.markdown(_read_results())
+        st.subheader("Investigation Workspace (`P-21`)")
+        if _auth_headers():
+            try:
+                ev_rows = get_json("/api/v1/events?limit=50", use_auth=True)
+                proc_rows = get_json("/api/v1/processes?limit=50", use_auth=True)
+                st.caption("Observed Processes")
+                st.dataframe(pd.DataFrame(proc_rows), use_container_width=True, hide_index=True)
+                st.caption("Recent Canonical Telemetry Events")
+                st.dataframe(pd.DataFrame(ev_rows), use_container_width=True, hide_index=True)
+            except requests.RequestException as exc:
+                st.info(f"Investigation details unavailable: {exc}")
+        else:
+            st.info("Sign in via sidebar API Session Auth to inspect events and processes.")
     with tabs[2]:
+        st.markdown(_read_results())
+    with tabs[3]:
         mode = state.get("response", {}).get("mode", "UNKNOWN")
         st.caption(f"Response mode: **{mode}** · Server-resolved targets required (`RGX-S2`)")
         _render_incidents(state)
-    with tabs[3]:
-        st.subheader("Tamper-evident audit chain & enrolled endpoints")
+    with tabs[4]:
+        st.subheader("Tamper-evident audit chain, forwarding & enrolled endpoints")
         st.json(state.get("audit", {}))
         if _auth_headers():
             try:
                 audit_data = get_json("/api/v1/audit?limit=50", use_auth=True)
                 st.dataframe(pd.DataFrame(audit_data.get("entries", [])), use_container_width=True, hide_index=True)
+                fwd_rows = get_json("/api/v1/audit/forwarding?limit=25", use_auth=True)
+                if fwd_rows:
+                    st.caption("Off-host audit forwarding heads (`RGX-S3`)")
+                    st.dataframe(pd.DataFrame(fwd_rows), use_container_width=True, hide_index=True)
                 endpoints = get_json("/api/v1/endpoints", use_auth=True)
                 st.dataframe(pd.DataFrame(endpoints), use_container_width=True, hide_index=True)
             except requests.RequestException as exc:
                 st.info(f"Audit/Fleet details require valid API session: {exc}")
         else:
             st.info("Sign in via sidebar API Session Auth to inspect audit records and enrolled hosts.")
-    with tabs[4]:
+    with tabs[5]:
         st.markdown(
             "### Data and limits\n"
             "- Replay uses held-out RanSAP test traces and finalized feature rows locally.\n"

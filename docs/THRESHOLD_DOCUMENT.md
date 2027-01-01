@@ -31,3 +31,17 @@
 | 10 | Recovery `RPO` / `RTO` & restore-drill hash-verification rate | `minutes`, `% verified` | *Pending Phase 3 recovery workflow* | `100%` hash verification on restored items; `RPO/RTO <= TBD` | Scheduled sandbox restore drills (Member 3) | Pending Phase 3 |
 | 11 | Time to detect agent tampering | `seconds` | *Pending Phase 4 self-protection* | `<= TBD s` (heartbeat / integrity alert) | Tamper tests: kill agent, alter audit, replay policy, swap model (Members 2 & 4) | Pending Phase 4 |
 | 12 | Local explanation latency (`SHAP TreeExplainer`) | `ms / window` | `84.72 ms / window` (`shap_benchmark.json`) | `< 500 ms / window` (within `1.0 s` bin) | 100-window benchmark on target CPU | Baseline Recorded |
+
+---
+
+## 3. Member 4 Phase-Gate Custody Scorecard (`RGX-V1` / Section 6)
+
+| Gate | Requirement Summary | Verification Reference | Member 4 Custody Status | Notes |
+|---|---|---|---|---|
+| Phase 0 Task 1 (`P-20`) | CI, `.gitignore`, tracked `.db`/`.pyc` removed | `.github/workflows/ci.yml` | **Met** | Clean checkout passes `unittest` & `compileall` |
+| Phase 0 Task 2 (`P-09`) | Auth required on `/response/*`, `/live/*`, `/ws`; raw paths/PIDs rejected | `tests/test_platform_security.py` | **Met** | Verified `401`/`403`/`400` in CI |
+| Phase 0 Task 4 (`P-06`) | `REPLAY` vs `LIVE` separation in DB & API | `tests/test_platform_security.py` | **Met** | `/state?source=LIVE` isolates channels |
+| Phase 1–2 DB & UI (`P-21`, `RGX-U1`) | Additive `events`/`processes`/`evidence`/`users`/`audit_log` + dashboard badges | `tests/test_platform_security.py`, `src/dashboard/app.py` | **Met (Platform Ready)** | Live collector ingestion hooks await `member-2` merge |
+| Phase 3 Security Slice (`RGX-S1`, `RGX-S2`) | 4 RBAC roles, MFA for `EXECUTED`, approver identity, server targets | `tests/test_platform_security.py` | **Met** | Dry-run safe default remains active |
+| Phase 4 Tamper Controls (`RGX-S3`) | Hash-chained immutable audit, off-host forwarding, policy anti-rollback, signed models | `tests/test_platform_security.py` | **Met (Code Controls)** | Real OS service/watchdog tamper drill pending Phase 4 integration |
+| Team Sign-Off (`RGX-V1`) | Final numeric thresholds locked across all 12 metrics | Rows #1–#12 above | **Pending Team Sign-Off** | Requires Member 1+2 Phase 1 baselines & all 4 signatures |

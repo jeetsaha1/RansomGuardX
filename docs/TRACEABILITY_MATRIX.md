@@ -23,13 +23,13 @@
 | `RGX-R3` | Backup-targeting indicators (`backup_tamper`) | Member 3 | Member 2 | Phase 1–3 | `src/response/backup_indicators.py` | `tests/test_backup_indicators.py` | Implemented (Regex detector) |
 | `RGX-S1` | Minimum security slice (auth, 4 roles, MFA, approver identity) | Member 4 | Member 3 | Phase 3 | `src/common/security.py`, `src/api/main.py`, `src/common/db.py` | `tests/test_platform_security.py` | Implemented |
 | `RGX-S2` | Protected localhost/response APIs & server-resolved targets | Member 4 | Member 3 | Phase 0, 3 | `src/api/main.py`, `src/common/db.py` (`evidence`) | `tests/test_platform_security.py` | Implemented |
-| `RGX-S3` | Policy anti-rollback, signed models (`checksums.sig`), hash-chained audit | Member 4 | Member 1 | Phase 4 | `src/common/signing.py`, `src/common/models.py`, `src/common/db.py` | `tests/test_platform_security.py`, `tests/test_backend.py` | Implemented |
+| `RGX-S3` | Policy anti-rollback, signed models (`checksums.sig`), hash-chained audit, off-host forwarding | Member 4 | Member 1 | Phase 4 | `src/common/signing.py`, `src/common/models.py`, `src/common/db.py`, `src/api/main.py` | `tests/test_platform_security.py`, `tests/test_backend.py` | Implemented |
 | `RGX-G1` | Security-first sequencing rule (dry-run until security slice) | Member 4 | Member 3 | Phase 0–3 | `config.yaml`, `src/api/main.py`, `src/response/isolate.py` | `tests/test_response.py`, `tests/test_platform_security.py` | Enforced |
 | `RGX-C1` | Owner & acceptance test traceability matrix | Member 4 | Member 1 | Phase 0 | `docs/TRACEABILITY_MATRIX.md` | CI review | Active |
-| `RGX-T1` | Technology constraints (FastAPI, Python agent, signed models) | Member 4 | Member 2 | Phase 1 | `README.md`, `src/common/models.py`, `src/api/main.py` | `tests/test_platform_security.py` | Implemented |
+| `RGX-T1` | Technology constraints (FastAPI, TLS proxy, key custody, signed models) | Member 4 | Member 2 | Phase 1 | `docs/DEPLOYMENT_SECURITY.md`, `src/common/models.py`, `src/api/main.py` | `tests/test_platform_security.py` | Implemented |
 | `RGX-T2` | Attacker-aware threat model | Member 4 | Member 2 | Phase 0–1 | `docs/THREAT_MODEL.md` | `tests/test_platform_security.py` | Documented & tested |
-| `RGX-U1` | Dashboard additions (feature badges, unack Critical, audit/health) | Member 4 | Member 3 | Phase 1–3 | `src/dashboard/app.py`, `src/api/main.py` | `tests/test_backend.py`, `tests/test_platform_security.py` | Implemented |
-| `RGX-N1` / `T5` / `T6` | Non-goals, controlled simulator testing, privacy rules | Member 4 | Member 3 | Phase 0, 6 | `README.md`, `docs/THREAT_MODEL.md`, `src/common/event_schema.py` | `tests/test_event_schema.py` | Enforced |
+| `RGX-U1` | Dashboard additions (feature badges, unack Critical, investigation, audit/forwarding) | Member 4 | Member 3 | Phase 1–3 | `src/dashboard/app.py`, `src/api/main.py` | `tests/test_backend.py`, `tests/test_platform_security.py` | Implemented |
+| `RGX-N1` / `T5` / `T6` | Non-goals, controlled simulator testing, privacy & retention rules | Member 4 | Member 3 | Phase 0, 6 | `docs/PRIVACY_AND_RETENTION.md`, `docs/THREAT_MODEL.md`, `src/common/db.py` | `tests/test_event_schema.py`, `tests/test_platform_security.py` | Enforced |
 
 ---
 
