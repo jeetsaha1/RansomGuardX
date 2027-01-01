@@ -75,6 +75,17 @@ class PolicyVerifyRequest(BaseModel):
     policy: dict[str, Any]
 
 
+class AuditForwardRequest(BaseModel):
+    endpoint_id: str
+    device_secret: str
+    head_hash: str
+    entry_count: int = Field(ge=0)
+
+
+class RetentionPurgeRequest(BaseModel):
+    retention_days: float = Field(default=30.0, ge=0.0, le=3650.0)
+
+
 def create_app(
     config_path: Path | None = None,
     db_path: Path | None = None,
@@ -670,6 +681,127 @@ def create_app(
                 db.add_event(ev)
                 stored += 1
         return {"endpoint_id": request.endpoint_id, "accepted": stored}
+
+    @app.get("/api/v1/events")
+    def list_events(
+        limit: int = Query(default=200, ge=1, le=5000),
+        incident_id: int | None = Query(default=None, ge=1),
+        authorization: str | None = Header(default=None),
+        x_api_token: str | None = Header(default=None),
+    ) -> list[dict[str, Any]]:
+        _require_actor(authorization, x_api_token, VALID_ROLES)
+        return db.events(limit=limit, incident_id=incident_id)
+
+    @app.get("/api/v1/processes")
+    def list_processes(
+        limit: int = Query(default=100, ge=1, le=2000),
+        authorization: str | None = Header(default=None),
+        x_api_token: str | None = Header(default=None),
+    ) -> list[dict[str, Any]]:
+        _require_actor(authorization, x_api_token, VALID_ROLES)
+        return db.processes(limit=limit)
+
+    @app.get("/api/v1/incidents/{incident_id}/evidence")
+    def list_incident_evidence(
+        incident_id: int,
+        authorization: str | None = Header(default=None),
+        x_api_token: str | None = Header(default=None),
+    ) -> list[dict[str, Any]]:
+        _require_actor(authorization, x_api_token, VALID_ROLES)
+        if db.incident(incident_id) is None:
+            raise HTTPException(status_code=404, detail="Incident not found")
+        return db.incident_evidence(incident_id)
+
+    @app.post("/api/v1/audit/forward")
+    def forward_audit_head(request: AuditForwardRequest) -> dict[str, Any]:
+        try:
+            security.verify_endpoint_credentials(request.endpoint_id, request.device_secret)
+        except SecurityError as exc:
+            raise HTTPException(status_code=401, detail=str(exc)) from exc
+        return db.record_forwarded_audit_head(
+            request.endpoint_id, request.head_hash, request.entry_count
+        )
+
+    @app.get("/api/v1/audit/forwarding")
+    def list_audit_forwarding(
+        limit: int = Query(default=50, ge=1, le=1000),
+        authorization: str | None = Header(default=None),
+        x_api_token: str | None = Header(default=None),
+    ) -> list[dict[str, Any]]:
+        _require_actor(authorization, x_api_token, VALID_ROLES)
+        return db.audit_forwarding_status(limit=limit)
+
+    @app.post("/api/v1/policies/publish")
+    def publish_signed_policy(
+        request: PolicyVerifyRequest,
+        authorization: str | None = Header(default=None),
+        x_api_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        actor = _require_actor(authorization, x_api_token, ADMIN_ROLES, require_mfa=True)
+        try:
+            counter = verify_policy_bundle(
+                request.policy,
+                app.state.policy_secret,
+                min_anti_rollback_counter=app.state.min_policy_counter,
+            )
+        except SigningError as exc:
+            db.append_audit(
+                actor["username"],
+                actor["role"],
+                "policy.publish",
+                str(request.policy.get("policy_contract_version", "unknown")),
+                "REJECTED",
+                {"reason": str(exc)},
+            )
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        app.state.min_policy_counter = max(app.state.min_policy_counter, counter)
+        dist = db.publish_signed_policy(request.policy, actor["username"])
+        db.append_audit(
+            actor["username"],
+            actor["role"],
+            "policy.publish",
+            dist["policy_version"],
+            "PUBLISHED",
+            {"anti_rollback_counter": counter, "dist_id": dist["id"]},
+        )
+        return dist
+
+    @app.get("/api/v1/policies/latest")
+    def get_latest_policy(
+        endpoint_id: str | None = Query(default=None),
+        device_secret: str | None = Header(default=None, alias="X-Device-Secret"),
+        authorization: str | None = Header(default=None),
+        x_api_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        if endpoint_id is not None and device_secret is not None:
+            try:
+                security.verify_endpoint_credentials(endpoint_id, device_secret)
+            except SecurityError as exc:
+                raise HTTPException(status_code=401, detail=str(exc)) from exc
+        else:
+            _require_actor(authorization, x_api_token, VALID_ROLES)
+        latest = db.latest_signed_policy()
+        if latest is None:
+            raise HTTPException(status_code=404, detail="No signed policy published yet")
+        return latest
+
+    @app.post("/api/v1/retention/purge")
+    def purge_retention(
+        request: RetentionPurgeRequest,
+        authorization: str | None = Header(default=None),
+        x_api_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        actor = _require_actor(authorization, x_api_token, ADMIN_ROLES)
+        stats = db.purge_expired_telemetry(request.retention_days)
+        db.append_audit(
+            actor["username"],
+            actor["role"],
+            "retention.purge",
+            "telemetry",
+            "EXECUTED",
+            {"retention_days": request.retention_days, **stats},
+        )
+        return stats
 
     return app
 

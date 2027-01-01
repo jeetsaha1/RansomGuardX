@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import secrets
 import time
 from pathlib import Path
 from typing import Any
@@ -87,3 +88,16 @@ def verify_checksum_manifest_signature(
     actual = hashlib.sha256(checksum_file.read_bytes()).hexdigest()
     if not hmac.compare_digest(actual, str(payload.get("manifest_sha256", ""))):
         raise SigningError("checksums.sha256 digest does not match signed manifest")
+
+
+def load_or_create_signing_key(key_path: Path) -> str:
+    """Load an existing hex signing key from disk or provision a fresh 256-bit key."""
+    if key_path.exists():
+        secret = key_path.read_text(encoding="utf-8").strip()
+        if not secret:
+            raise SigningError(f"Signing key file is empty: {key_path}")
+        return secret
+    key_path.parent.mkdir(parents=True, exist_ok=True)
+    secret = secrets.token_hex(32)
+    key_path.write_text(secret + "\n", encoding="utf-8")
+    return secret

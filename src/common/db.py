@@ -112,6 +112,23 @@ CREATE TABLE IF NOT EXISTS endpoints(
   enrolled_ts REAL NOT NULL,
   revoked_ts REAL
 );
+CREATE TABLE IF NOT EXISTS audit_forwarding(
+  id INTEGER PRIMARY KEY,
+  source_endpoint TEXT NOT NULL,
+  head_hash TEXT NOT NULL,
+  entry_count INTEGER NOT NULL,
+  forwarded_ts REAL NOT NULL,
+  verified INTEGER NOT NULL,
+  alert_reason TEXT
+);
+CREATE TABLE IF NOT EXISTS policy_distributions(
+  id INTEGER PRIMARY KEY,
+  policy_version TEXT NOT NULL,
+  anti_rollback_counter INTEGER NOT NULL,
+  policy_json TEXT NOT NULL,
+  published_by TEXT NOT NULL,
+  published_ts REAL NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_windows_source_id ON windows(source, id);
 CREATE INDEX IF NOT EXISTS idx_incidents_source_status ON incidents(source, status);
 CREATE INDEX IF NOT EXISTS idx_evidence_incident ON evidence(incident_id);
@@ -908,6 +925,127 @@ class Database:
                 "SELECT id, endpoint_id, host_id, policy_version, last_heartbeat_ts, collector_health, status, enrolled_ts, revoked_ts FROM endpoints ORDER BY endpoint_id"
             ).fetchall()
         return [dict(row) for row in rows]
+
+    # --- Off-Host Audit Forwarding, Policy Distribution & RGX-T6 Retention ---
+
+    def record_forwarded_audit_head(
+        self,
+        source_endpoint: str,
+        head_hash: str,
+        entry_count: int,
+        ts: float | None = None,
+    ) -> dict[str, Any]:
+        now_ts = time.time() if ts is None else ts
+        verified = True
+        alert_reason: str | None = None
+        with self.connect() as connection:
+            prev = connection.execute(
+                """
+                SELECT head_hash, entry_count
+                FROM audit_forwarding
+                WHERE source_endpoint = ?
+                ORDER BY id DESC LIMIT 1
+                """,
+                (source_endpoint,),
+            ).fetchone()
+            if prev is not None:
+                if int(entry_count) < int(prev["entry_count"]):
+                    verified = False
+                    alert_reason = "Audit chain truncated: entry_count decreased"
+                elif int(entry_count) == int(prev["entry_count"]) and str(head_hash) != str(prev["head_hash"]):
+                    verified = False
+                    alert_reason = "Audit head mismatch at same entry_count"
+            cursor = connection.execute(
+                """
+                INSERT INTO audit_forwarding
+                (source_endpoint, head_hash, entry_count, forwarded_ts, verified, alert_reason)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (source_endpoint, head_hash, int(entry_count), now_ts, int(verified), alert_reason),
+            )
+            record_id = int(cursor.lastrowid)
+        if not verified:
+            self.append_audit(
+                source_endpoint,
+                "EndpointAgent",
+                "audit.forward_alert",
+                source_endpoint,
+                "ALERT",
+                {"reason": alert_reason, "head_hash": head_hash, "entry_count": entry_count},
+            )
+        return {
+            "id": record_id,
+            "source_endpoint": source_endpoint,
+            "head_hash": head_hash,
+            "entry_count": int(entry_count),
+            "forwarded_ts": now_ts,
+            "verified": verified,
+            "alert_reason": alert_reason,
+        }
+
+    def audit_forwarding_status(self, limit: int = 50) -> list[dict[str, Any]]:
+        limit = max(1, min(limit, 1000))
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM audit_forwarding ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def publish_signed_policy(
+        self, policy: dict[str, Any], published_by: str, ts: float | None = None
+    ) -> dict[str, Any]:
+        now_ts = time.time() if ts is None else ts
+        version = str(policy.get("policy_contract_version", "1.0.0"))
+        counter = int(policy.get("anti_rollback_counter", 1))
+        policy_json = json.dumps(policy, sort_keys=True)
+        with self.connect() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO policy_distributions
+                (policy_version, anti_rollback_counter, policy_json, published_by, published_ts)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (version, counter, policy_json, published_by, now_ts),
+            )
+            dist_id = int(cursor.lastrowid)
+        return {
+            "id": dist_id,
+            "policy_version": version,
+            "anti_rollback_counter": counter,
+            "published_by": published_by,
+            "published_ts": now_ts,
+        }
+
+    def latest_signed_policy(self) -> dict[str, Any] | None:
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM policy_distributions ORDER BY anti_rollback_counter DESC, id DESC LIMIT 1"
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "id": row["id"],
+            "policy_version": row["policy_version"],
+            "anti_rollback_counter": row["anti_rollback_counter"],
+            "policy": json.loads(row["policy_json"]),
+            "published_by": row["published_by"],
+            "published_ts": row["published_ts"],
+        }
+
+    def purge_expired_telemetry(
+        self, retention_days: float, now_ts: float | None = None
+    ) -> dict[str, int]:
+        """Remove telemetry older than retention_days while preserving immutable audit_log and actions (RGX-T6)."""
+        cutoff = (time.time() if now_ts is None else float(now_ts)) - max(0.0, float(retention_days)) * 86400.0
+        with self.connect() as connection:
+            w_cur = connection.execute("DELETE FROM windows WHERE ts < ?", (cutoff,))
+            e_cur = connection.execute("DELETE FROM events WHERE event_time < ?", (cutoff,))
+            a_cur = connection.execute("DELETE FROM assets WHERE ts < ?", (cutoff,))
+        return {
+            "windows_purged": int(w_cur.rowcount),
+            "events_purged": int(e_cur.rowcount),
+            "assets_purged": int(a_cur.rowcount),
+        }
 
     @staticmethod
     def _decode_window(row: sqlite3.Row) -> dict[str, Any]:

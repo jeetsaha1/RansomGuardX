@@ -64,4 +64,5 @@ python -m compileall -q src scripts tests
 - [Canonical Event Schema v1](docs/CANONICAL_EVENT_SCHEMA_V1.md)
 - [Policy Contract](docs/POLICY_CONTRACT.json) & [Playbook Contract](docs/PLAYBOOK_CONTRACT.json)
 - [Threat Model (`RGX-T2`)](docs/THREAT_MODEL.md) & [Traceability Matrix (`RGX-C1`)](docs/TRACEABILITY_MATRIX.md)
+- [Privacy & Data Retention (`RGX-T6`)](docs/PRIVACY_AND_RETENTION.md) & [Deployment Security (`RGX-T1`)](docs/DEPLOYMENT_SECURITY.md)
 - [Member 1 Handoff](docs/MEMBER1_HANDOFF.md)
