@@ -80,14 +80,16 @@ class BackendTests(unittest.TestCase):
             incident_id = app.state.db.open_incident(
                 time.time(), "REPLAY", "trace", 85.0, "Critical", "Encryption"
             )
+            token = app.state.security.issue_token("responder1", "Responder", mfa_verified=True)
+            headers = {"Authorization": f"Bearer {token}"}
             client = TestClient(app)
             response = client.post(
-                "/response/isolate", json={"incident_id": incident_id}
+                "/response/isolate", json={"incident_id": incident_id}, headers=headers
             )
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()["mode"], "SIMULATED")
             response = client.post(
-                "/response/release", json={"incident_id": incident_id}
+                "/response/release", json={"incident_id": incident_id}, headers=headers
             )
             self.assertEqual(response.status_code, 200)
             self.assertEqual(app.state.db.incident(incident_id)["status"], "CLOSED")

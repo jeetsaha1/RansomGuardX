@@ -1,11 +1,12 @@
 @echo off
 setlocal
 cd /d "%~dp0.."
-if not defined RANSOMGUARD_PYTHON set "RANSOMGUARD_PYTHON=D:\Program Files\python.exe"
-if not exist "%RANSOMGUARD_PYTHON%" (
-    echo Python interpreter not found: %RANSOMGUARD_PYTHON%
-    echo Set RANSOMGUARD_PYTHON to a working Python executable and try again.
-    exit /b 1
+if not defined RANSOMGUARD_PYTHON (
+    if exist ".venv\Scripts\python.exe" (
+        set "RANSOMGUARD_PYTHON=.venv\Scripts\python.exe"
+    ) else (
+        set "RANSOMGUARD_PYTHON=python"
+    )
 )
-"%RANSOMGUARD_PYTHON%" -c "import uvicorn; uvicorn.run('src.api.main:app', host='127.0.0.1', port=8000)"
+"%RANSOMGUARD_PYTHON%" -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000
 endlocal
