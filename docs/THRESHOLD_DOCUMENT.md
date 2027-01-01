@@ -3,7 +3,7 @@
 **Owner (Draft):** Member 1 (Detection, ML & Evaluation Lead)  
 **Custody & Gate Enforcement:** Member 4 (Platform, Security & Integration Lead)  
 **Required Sign-Off:** All 4 Members (before Phase 2 starts — Blueprint Section 15.1)  
-**Status:** **Phase 0 Draft** (Replay/offline baselines populated from `docs/reports/eval_rebuilt_report.json`; live-endpoint rows pending Phase 0 Task 10 & Phase 1 baselines)
+**Status:** **Phase 0 Draft** (Replay/offline baselines populated from `docs/reports/eval_rebuilt_report.json`; 2 h live baseline recorded in `docs/LIVE_BASELINE.md` and `P-02` calibrated)
 
 ---
 
@@ -19,7 +19,7 @@
 
 | # | Metric | Unit | Phase 0 Measured Baseline | Target Pass Threshold (Sign-off before Phase 2) | Measurement Method & Test Set | Status |
 |---:|---|---|---|---|---|---|
-| 1 | Benign false alerts per endpoint-hour (**Live host**) | `alerts / endpoint-hour` | *Pending Task 10 (2 h live baseline)* | `<= TBD` *(lock after Phase 1 benign workloads)* | `scripts/record_baseline.py` + live collector on diverse benign workloads (copy, zip, git, browser, office) | Pending Task 10 |
+| 1 | Benign false alerts per endpoint-hour (**Live host**) | `alerts / endpoint-hour` | `0.0 / hr` (`0` debounced High/Critical in `7,200` windows / `2.00 h`; `write_mb p99.9 = 150.75 MB/s`, `live_risk p99.9 = 10.21`, `ema_risk p99.9 = 11.40`; `docs/LIVE_BASELINE.md`) | `<= TBD` *(lock after Phase 1 benign workloads)* | `scripts/record_baseline.py` + live collector on diverse benign workloads (copy, zip, git, browser, office) | Baseline Recorded |
 | 2 | Benign false alerts per endpoint-hour (**Replay**) | `alerts / endpoint-hour` | `10.29 / hr` (`15` in `1.46 h`, `eval_rebuilt_report.json`) | `<= TBD` *(after prior-shift recalibration)* | `evaluate.py` `state_machine_test` on 36 held-out benign RanSAP traces (`1.0 s` bin) | Baseline Recorded |
 | 3 | Held-out ransomware recall (`per_trace`) | `traces detected / total` | `37 / 37` (`95% CI [0.9059, 1.0]`) | `>= TBD` *(with Wilson lower bound stated)* | `evaluate.py` `state_machine_test` on 37 held-out RanSAP test traces | Baseline Recorded |
 | 4 | Unseen-family recall (`per_trace`, LOFO & RanSMAP) | `traces detected / total` | RanSAP LOFO: `8/9` `100%`, `aescrypt 6/8`; RanSMAP `original`: `80/80` (`LockBit/REvil/Conti` `10/10`), `conti_variants` `70/70`, `mix` `100/100` (zero-shot benign FPR `36.71%` / `68.44/hr`) | `>= TBD` *(with benign FPR gate after domain recalibration)* | `evaluate.py` `lofo` + `eval_ransmap_report.json` | Baseline Recorded |
