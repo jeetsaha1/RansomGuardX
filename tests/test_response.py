@@ -73,3 +73,24 @@ class TestResponseEngine(unittest.TestCase):
             exec_engine.release(str(manifest_path))
             
         self.assertIn("Hash verification failed", str(ctx.exception))
+
+        def test_remote_share_containment_adapter(self):
+            from src.response.share_containment import ShareContainmentAdapter
+            adapter = ShareContainmentAdapter()
+            res = adapter.contain_remote_session(share_name="\\server\docs", source_ip="192.168.1.50")
+            self.assertEqual(res["attribution_class"], "REMOTE_SHARE")
+            self.assertEqual(res["status"], "DRY_RUN_PREVIEW")
+
+        def test_recovery_metrics_logger(self):
+            from src.response.recovery_metrics import RecoveryMetricsLogger
+            logger = RecoveryMetricsLogger(log_dir=self.base_path / "recovery_logs")
+            res = logger.record_restore_drill(
+                drill_id="drill_test_01",
+                total_files=5,
+                restored_files=5,
+                hash_verified_count=5,
+                rpo_seconds=12.5,
+                rto_seconds=3.2
+            )
+            self.assertEqual(res["status"], "PASSED")
+            self.assertEqual(res["hash_verification_rate_pct"], 100.0)
