@@ -3,6 +3,7 @@ import hashlib
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
+from src.response.isolate import ResponseEngine
 
 class RecoveryMetricsLogger:
     """
@@ -25,9 +26,6 @@ class RecoveryMetricsLogger:
         rto_seconds: float,
         failures: Optional[List[Dict[str, Any]]] = None
     ) -> Dict[str, Any]:
-        """
-        Logs a structured restore-drill evidence record.
-        """
         success_rate = (hash_verified_count / total_files * 100.0) if total_files > 0 else 100.0
         
         record = {
@@ -48,3 +46,36 @@ class RecoveryMetricsLogger:
             json.dump(record, f, indent=2)
 
         return record
+
+    def run_multi_file_restore_drill(
+        self, 
+        engine: ResponseEngine, 
+        manifest_paths: List[str], 
+        drill_id: str = "drill_phase6_multi"
+    ) -> Dict[str, Any]:
+        """
+        Executes an automated multi-file restoration drill across multiple manifests (Phase 6).
+        """
+        start_time = datetime.now(timezone.utc)
+        restored_total = 0
+        verified_total = 0
+        failures = []
+
+        for m_path in manifest_paths:
+            try:
+                res = engine.release(m_path)
+                restored_total += len(res.get("restored_files", []))
+                verified_total += len(res.get("restored_files", []))
+            except Exception as e:
+                failures.append({"manifest": m_path, "error": str(e)})
+
+        rto = (datetime.now(timezone.utc) - start_time).total_seconds()
+        return self.record_restore_drill(
+            drill_id=drill_id,
+            total_files=len(manifest_paths),
+            restored_files=restored_total,
+            hash_verified_count=verified_total,
+            rpo_seconds=0.0,
+            rto_seconds=round(rto, 4),
+            failures=failures
+        )

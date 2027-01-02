@@ -94,3 +94,11 @@ class TestResponseEngine(unittest.TestCase):
             )
             self.assertEqual(res["status"], "PASSED")
             self.assertEqual(res["hash_verification_rate_pct"], 100.0)
+
+        def test_defender_handoff_adapter(self):
+            from src.response.defender_handoff import DefenderHandoffAdapter
+            adapter = DefenderHandoffAdapter()
+            res = adapter.notify_os_antivirus(incident_id="inc_def_01", target_path="C:\\data\\file.doc")
+            self.assertEqual(res["handoff_status"], "NOTIFIED")
+            self.assertEqual(res["incident_id"], "inc_def_01")
+
