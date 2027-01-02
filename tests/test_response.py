@@ -102,3 +102,37 @@ class TestResponseEngine(unittest.TestCase):
             self.assertEqual(res["handoff_status"], "NOTIFIED")
             self.assertEqual(res["incident_id"], "inc_def_01")
 
+        def test_multi_file_restore_drill(self):
+            from src.response.recovery_metrics import RecoveryMetricsLogger
+        
+            # Create temporary test files and manifests
+            file1 = self.base_path / "drill1.txt"
+            file1.write_text("Data 1")
+        
+            cfg = {
+                "response": {
+                "dry_run": False,
+                "live_response": True,
+                "quarantine_dir": str(self.base_path / "quarantine")
+                }
+            }
+            exec_engine = ResponseEngine(cfg)
+            exec_engine.manifest_dir = self.base_path / "manifests"
+        
+            q_res = exec_engine.quarantine_files(
+                target_paths=[str(file1)],
+                incident_id="inc_multi_drill",
+                manifest_root=exec_engine.manifest_dir
+            )
+        
+            logger = RecoveryMetricsLogger(log_dir=self.base_path / "recovery_logs")
+            drill_res = logger.run_multi_file_restore_drill(
+                engine=exec_engine,
+                manifest_paths=[q_res["manifest_path"]],
+                drill_id="drill_test_multi"
+            )
+        
+            self.assertEqual(drill_res["status"], "PASSED")
+            self.assertEqual(drill_res["restored_files"], 1)
+
+
