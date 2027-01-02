@@ -40,6 +40,11 @@ def validate_canonical_path(target_path_str: str, allowed_roots: Optional[List[P
     return resolved
 
 class ResponseEngine:
+    """
+    Member 3 - Response Engine (Phase 0-3).
+    Handles manifest-first quarantine (P-10), process identity suspension (P-11),
+    and manifest-verified file restoration with hash checks (P-12, RGX-R2).
+    """
     def __init__(self, cfg: Optional[Dict[str, Any]] = None):
         self.cfg = cfg or {}
         resp_cfg = self.cfg.get("response", {})
@@ -78,6 +83,7 @@ class ResponseEngine:
         target_paths: List[str], 
         incident_id: str = "inc_default", 
         authorizer: str = "local_policy",
+        target_type: str = "victim_file_copy",
         manifest_root: Optional[Path] = None,
         live_response: Optional[bool] = None,
         allowed_roots: Optional[List[Path]] = None,
@@ -111,6 +117,7 @@ class ResponseEngine:
                     "incident_id": incident_id,
                     "original_path": str(source_path),
                     "quarantine_path": str(quarantine_target),
+                    "target_type": target_type,
                     "sha256": file_hash,
                     "file_size_bytes": source_path.stat().st_size,
                     "authorizer": authorizer,
@@ -191,6 +198,10 @@ class ResponseEngine:
         return identity_record
 
     def release(self, target_identifier: str) -> Dict[str, Any]:
+        """
+        Phase 3 Verified Hash Restoration Workflow (P-12, RGX-R2).
+        Verifies restored file SHA-256 matches manifest hash and resumes suspended processes.
+        """
         self._ensure_directories()
         restored_files = []
         resumed_processes = []
@@ -265,24 +276,3 @@ class ResponseEngine:
             "resumed_processes": resumed_processes,
             "status": "RELEASED"
         }
-
-def quarantine_file(incident_id: str, target_path_str: str, authorizer: str = "local_policy") -> Dict[str, Any]:
-    engine = ResponseEngine({"response": {"dry_run": False, "live_response": True}})
-    res = engine.quarantine_files([target_path_str], incident_id=incident_id, authorizer=authorizer)
-    return res["quarantined_files"][0]
-
-def suspend_process_by_identity(pid: int, incident_id: str) -> Dict[str, Any]:
-    engine = ResponseEngine({"response": {"dry_run": False, "live_response": True}})
-    return engine.suspend_process(pid, incident_id=incident_id)
-
-def resume_process_by_identity(pid: int) -> bool:
-    engine = ResponseEngine({"response": {"dry_run": False, "live_response": True}})
-    if not engine.registry_path.exists():
-        raise FileNotFoundError("Suspended process registry missing.")
-    with open(engine.registry_path, "r", encoding="utf-8") as f:
-        registry = json.load(f)
-    record = registry.get(str(pid))
-    if not record:
-        raise ValueError(f"No suspension record found for PID {pid}.")
-    res = engine.release(record["incident_id"])
-    return pid in res["resumed_processes"]
