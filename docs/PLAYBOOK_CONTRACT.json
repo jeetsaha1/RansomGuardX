@@ -27,6 +27,16 @@
       "fail_safe_eligible": true,
       "action": "SUSPEND_VERIFIED_PROCESS_TREE",
       "rollback_action": "RESUME_PROCESS"
+    },
+    {
+      "playbook_id": "pb_fleet_isolation",
+      "target_type": "fleet_endpoint_group",
+      "reversible": true,
+      "requires_approval": true,
+      "min_approvers": 2,
+      "fail_safe_eligible": false,
+      "action": "MASS_ISOLATION",
+      "rollback_action": "RELEASE_FLEET_ISOLATION"
     }
   ]
 }
