@@ -27,6 +27,7 @@ class ResponseRequest(BaseModel):
     paths: list[str] = Field(default_factory=list)
     pid: int | None = Field(default=None, ge=1)
     live_response: bool = False
+    target_type: str = "victim_file_copy"  # Additive field for Phase 3 P-08 previews
 
 
 def create_app(

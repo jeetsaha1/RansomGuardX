@@ -1,18 +1,19 @@
 import unittest
 import tempfile
 import json
+import os
 from pathlib import Path
 from src.response.isolate import ResponseEngine, ResponseError
 
-class TestResponseEnginePhase3(unittest.TestCase):
+class TestResponseEngine(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.base_path = Path(self.temp_dir.name)
         
         cfg = {
             "response": {
-                "dry_run": False,
-                "live_response": True,
+                "dry_run": True,
+                "live_response": False,
                 "quarantine_dir": str(self.base_path / "quarantine")
             }
         }
@@ -22,14 +23,44 @@ class TestResponseEnginePhase3(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
-    def test_hash_verification_failure_on_release(self):
-        test_file = self.base_path / "important_data.docx"
-        test_file.write_text("Critical original data content")
+    def test_response_engine_dry_run_default(self):
+        self.assertTrue(self.engine.dry_run)
+        self.assertFalse(self.engine.live_response)
+
+    def test_quarantine_target_type_and_preview(self):
+        test_file = self.base_path / "target_preview.docx"
+        test_file.write_text("Preview target content")
         
         res = self.engine.quarantine_files(
             target_paths=[str(test_file)],
-            incident_id="inc_tamper_test",
+            incident_id="inc_preview_01",
+            target_type="victim_file_copy",
             manifest_root=self.engine.manifest_dir
+        )
+        
+        self.assertEqual(res["mode"], "DRY_RUN")
+        self.assertEqual(res["quarantined_files"][0]["target_type"], "victim_file_copy")
+        self.assertEqual(res["quarantined_files"][0]["status"], "DRY_RUN_PREVIEW")
+
+    def test_hash_verification_failure_on_release(self):
+        # Configure engine for executed mode in temp dir
+        cfg = {
+            "response": {
+                "dry_run": False,
+                "live_response": True,
+                "quarantine_dir": str(self.base_path / "quarantine")
+            }
+        }
+        exec_engine = ResponseEngine(cfg)
+        exec_engine.manifest_dir = self.base_path / "manifests"
+
+        test_file = self.base_path / "important_data.docx"
+        test_file.write_text("Critical original data content")
+        
+        res = exec_engine.quarantine_files(
+            target_paths=[str(test_file)],
+            incident_id="inc_tamper_test",
+            manifest_root=exec_engine.manifest_dir
         )
         
         manifest_path = Path(res["manifest_path"])
@@ -39,6 +70,6 @@ class TestResponseEnginePhase3(unittest.TestCase):
         quarantine_file_path.write_text("Tampered file content!")
         
         with self.assertRaises(ResponseError) as ctx:
-            self.engine.release(str(manifest_path))
+            exec_engine.release(str(manifest_path))
             
         self.assertIn("Hash verification failed", str(ctx.exception))
