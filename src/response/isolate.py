@@ -89,7 +89,6 @@ class ResponseEngine:
         
         active_live = self.live_response if live_response is None else live_response
         
-        # Working Rule 6 Guard: Raise ResponseError if live action attempted while dry_run is true
         if active_live and self.dry_run:
             raise ResponseError("Live response is disabled while response.dry_run is true")
             
