@@ -8,8 +8,9 @@ POLICY_CONTRACT_PATH = BASE_DIR / "docs" / "POLICY_CONTRACT.json"
 
 class PolicyEngine:
     """
-    Member 3 - Policy Engine Core (RGX-R1, RGX-E1).
-    Evaluates multi-family evidence streams, time budgets, and fail-safe triggers.
+    Member 3 - Policy Engine Core (RGX-R1, RGX-E1, RGX-S3).
+    Evaluates multi-family evidence streams, time budgets, fail-safe triggers,
+    version anti-rollback, and two-person fleet authorization.
     """
     def __init__(self, policy_path: Path = POLICY_CONTRACT_PATH):
         if not policy_path.exists():
@@ -17,14 +18,57 @@ class PolicyEngine:
         with open(policy_path, "r", encoding="utf-8") as f:
             self.policy = json.load(f)
             
+        self.version = self.policy.get("version", "1.0.0")
+        self.min_policy_version = 1.0
         self.t_contain = self.policy.get("time_budgets", {}).get("T_contain_seconds", 30.0)
         self.t_approve = self.policy.get("time_budgets", {}).get("T_approve_seconds", 300.0)
         self.fail_safe_rules = self.policy.get("fail_safe_rules", {})
+
+    def validate_policy_version(self, incoming_version_str: str) -> bool:
+        """Enforces anti-rollback: rejects policies lower than min_policy_version (RGX-S3)."""
+        try:
+            ver = float(incoming_version_str.split(".")[0])
+            return ver >= self.min_policy_version
+        except (ValueError, AttributeError):
+            return False
+
+    def evaluate_fleet_action(self, action_type: str, approvers: List[str]) -> Dict[str, Any]:
+        """
+        Phase 4 Two-Person Approval Guard (RGX-S3).
+        Fleet-wide actions require at least 2 distinct approvers.
+        """
+        fleet_actions = {"MASS_ISOLATION", "GLOBAL_POLICY_PUSH", "BULK_ALLOWLIST_CHANGE"}
+        
+        if action_type in fleet_actions:
+            unique_approvers = set(approvers)
+            if len(unique_approvers) < 2:
+                return {
+                    "decision": "DENIED",
+                    "reason": f"Fleet-wide action '{action_type}' requires 2-person approval. Received: {len(unique_approvers)}.",
+                    "approved": False
+                }
+            return {
+                "decision": "APPROVED",
+                "reason": f"Fleet-wide action '{action_type}' authorized by approvers: {list(unique_approvers)}.",
+                "approved": True
+            }
+            
+        return {"decision": "APPROVED", "reason": "Standard action.", "approved": True}
 
     def evaluate_incident(self, incident_data: Dict[str, Any]) -> Dict[str, Any]:
         risk_score = incident_data.get("risk", 0.0)
         state = incident_data.get("state", "Normal")
         attribution_class = incident_data.get("attribution_class", "UNKNOWN")
+        policy_ver = incident_data.get("policy_version", self.version)
+
+        # 0. Anti-rollback policy check (RGX-S3)
+        if not self.validate_policy_version(policy_ver):
+            return {
+                "decision": "REJECTED",
+                "mode": "DRY_RUN",
+                "reason": f"Outdated policy version '{policy_ver}' rejected by anti-rollback rule.",
+                "action_recommended": None
+            }
         
         # 1. Feature Availability Check (RGX-F1)
         features_available = incident_data.get("features_available", True)

@@ -55,3 +55,21 @@ class TestPolicyEnginePhase2(unittest.TestCase):
         self.assertEqual(res["decision"], "FAIL_SAFE_AUTO_EXECUTE")
         self.assertEqual(res["action_recommended"], "SUSPEND_VERIFIED_PROCESS_TREE")
         self.assertTrue(res["fail_safe_flag"])
+
+    def test_two_person_approval_fleet_action(self):
+        engine = PolicyEngine()
+        
+        # Single approver should be denied
+        res_single = engine.evaluate_fleet_action("MASS_ISOLATION", approvers=["admin1"])
+        self.assertEqual(res_single["decision"], "DENIED")
+        self.assertFalse(res_single["approved"])
+        
+        # Two distinct approvers should be approved
+        res_dual = engine.evaluate_fleet_action("MASS_ISOLATION", approvers=["admin1", "security_lead"])
+        self.assertEqual(res_dual["decision"], "APPROVED")
+        self.assertTrue(res_dual["approved"])
+
+    def test_policy_anti_rollback(self):
+        engine = PolicyEngine()
+        self.assertTrue(engine.validate_policy_version("1.0.0"))
+        self.assertFalse(engine.validate_policy_version("0.9.0"))
